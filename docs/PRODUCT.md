@@ -49,7 +49,7 @@ From `src/lib/logic.ts` and the README. Change these only when the plan says so,
 - Rain: outdoor tasks are blocked (the button says "Rained off"). Indoor tasks get +1 XP.
 - Arcana affinity: a task that trains the Confidant's Arcana stat earns +1 bond point.
 - Abilities, real perks: Rank 3 Training Partner (+1 XP on Arcana-stat tasks), Rank 6 Deep Bond (+1 bond point), Rank 9 Kindred (+1 Arcana-stat XP on any task with them).
-- Stat gates: a later Confidant rank can require a stat rank (example from the README: Rank 4 needs Charm 3). The card shows it from the start. Unmet gates hold points at the threshold. Points are not lost.
+- Stat gates: a later Confidant rank can require a stat rank (example from the README: Rank 4 needs Charm 3). The card shows it from the start. While the gate is unmet, `applyConfidantPointsWithGates` sets points to 3 and waits. The README says those points are held and never lost. The held 3 are kept, and they rank the Confidant up as soon as the stat is high enough. **Inferred from the code:** a grant that would push the total above 3 is clamped, so the extra points in that grant are dropped (`points: CONFIDANT_POINTS_PER_RANK` inside the blocked branch). The test only covers a +1 that lands exactly on 3.
 - Rank-up copy: `STAT_UNLOCKS` in `src/lib/types.ts`. A Confidant rank-up asks for a short memory, stored on the card.
 - Calling Card clear: +3 XP in the reward stat, and a "STOLEN ♥" stamp.
 - Mementos depths: daily/weekly tasks repeat (`rolloverRecurring`). Every 5 recurring completions in a Monday-start week clears a floor for +2 Proficiency XP, once per floor per week.

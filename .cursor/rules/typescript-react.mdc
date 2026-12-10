@@ -31,8 +31,9 @@ Domain types stay in `src/lib/types.ts`. Maths stay in `src/lib/logic.ts` and ta
 One `AppState` lives in `App` via `useState`. Tabs are child functions that receive `state` and callbacks (`TodayTab`, `MementosTab`, …). Do not add Redux, Zustand, or a new context for the same state.
 
 ```tsx
-// Do: a tab takes state and callbacks, as HideoutTab does.
-function HideoutTab(props: { state: AppState; today: string }) {
+// Do: pass the data the tab reads and the callbacks it calls.
+// TodayTab takes state plus onComplete, onAdd, and the other handlers in App.tsx.
+// HideoutTab is read-only: { state: AppState; today: string }.
 
 // Don't: fetch inside logic.ts, or store AppState in a module global.
 ```

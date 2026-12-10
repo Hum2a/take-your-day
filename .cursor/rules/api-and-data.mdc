@@ -17,10 +17,12 @@ alwaysApply: false
 Health JSON uses `service: "take-your-day"`. `database` is `"neon"` only after `select 1` succeeds. With no `DATABASE_URL` binding it is `"local-memory-stub"` and `ok: true`. A configured database that fails the ping returns HTTP 503 and does not report `neon`.
 
 ```ts
-// Do: read the binding. getDb() takes that string.
-const url = c.env.DATABASE_URL
+// Do: databaseUrl() trims the binding and treats a blank string as unset.
+const url = databaseUrl(c.env)
 
 // Don't: read process.env.DATABASE_URL inside the Worker.
+// Don't: pass c.env.DATABASE_URL straight to getDb(); a whitespace-only
+// secret would look configured and then fail.
 // Don't: enable nodejs_compat_populate_process_env in wrangler.worker.toml.
 ```
 

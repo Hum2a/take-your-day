@@ -8,7 +8,7 @@ alwaysApply: true
 
 Do not deploy unless the user explicitly asks. A push or merge to `main` must not deploy.
 
-Production is Cloudflare account `e6d408ebc85e159e6e22ee963641d342` only. Pass it as `CLOUDFLARE_ACCOUNT_ID`. Do not write `account_id` into `wrangler.toml` or `wrangler.worker.toml`. Do not deploy this project to any other account.
+Production is one Cloudflare account, the one Humza named for this project: `e6d408ebc85e159e6e22ee963641d342`. That id is not stored in the repo. Pass it as `CLOUDFLARE_ACCOUNT_ID` (the GitHub Actions secret, or gitignored `.env.deploy` for a local deploy). Do not write `account_id` into `wrangler.toml` or `wrangler.worker.toml`. Do not deploy this project to any other account, and do not invent a different id.
 
 The workflow is `.github/workflows/deploy.yml`. Trigger is `workflow_dispatch` only. Do not add `push` or `pull_request`. The Pages command is:
 

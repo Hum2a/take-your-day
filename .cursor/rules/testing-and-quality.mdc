@@ -15,7 +15,7 @@ npm run test        # vitest run
 npm run lint        # oxlint
 ```
 
-Node 22+ is enough. `npm run typecheck`, `npm run build`, and `npm run test` pass before a PR. `build` already typechecks the app project; `typecheck` also typechecks `server/tsconfig.json`, so run `typecheck` too when you touch `server/`.
+Vite 8.4 (`node_modules/vite` engines) wants Node `^20.19.0` or `>=22.12.0`. The README still says Node 22+; the Deploy workflow pins `node-version: 22`. Use 22.12 or newer when you can. `npm run typecheck`, `npm run build`, and `npm run test` pass before a PR. `build` already typechecks the app project; `typecheck` also typechecks `server/tsconfig.json`, so run `typecheck` too when you touch `server/`.
 
 ## Where tests go
 

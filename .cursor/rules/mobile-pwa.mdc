@@ -28,7 +28,7 @@ There are seven tabs. New navigation has to fit that bar (`font-size: 0.68rem`).
 
 `public/manifest.webmanifest`: name "Take Your Day", `display: standalone`, `orientation: portrait`, `start_url: "/"`, `theme_color` and `background_color` `#0d0d0f`. Icons are the original starbursts in `public/icons/`. `server/src/pwa.test.ts` asserts the name, `standalone`, and `start_url`. Update that test if you change them on purpose.
 
-`public/sw.js` caches the app shell only (`CACHE` is `take-your-day-v1`). Registration is in `src/main.tsx` and only when `import.meta.env.PROD`.
+`public/sw.js` (`CACHE` is `take-your-day-v1`) pre-caches the shell (`/`, `/index.html`, the manifest, the three icons) on install. On fetch it is cache-first for other GETs, then writes successful same-origin GET responses into that cache. A failed network falls back to the cached `/index.html`. It does not intercept `/api/` or non-GET requests, and it does not cache those. Registration is in `src/main.tsx` and only when `import.meta.env.PROD`.
 
 ```js
 // Do: keep this early return. pwa.test.ts matches it.
