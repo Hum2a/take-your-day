@@ -102,6 +102,17 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name take-your-day --branch main
 
+      - name: Attach custom domain
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # take-your-day.humza.website lives in this Cloudflare account,
+          # so Cloudflare handles the DNS automatically. Tolerate the
+          # already-attached case; the deploy itself must not fail on it.
+          npx wrangler pages domain add take-your-day.humza.website --project-name take-your-day || echo "Custom domain add skipped (already attached or not permitted) — continuing."
+
       - name: Check API health
         env:
           API_URL: ${{ steps.api_url.outputs.api_url }}
