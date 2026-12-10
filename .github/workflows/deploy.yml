@@ -111,7 +111,7 @@ jobs:
           # take-your-day.humza.website lives in this Cloudflare account,
           # so Cloudflare handles the DNS automatically. Tolerate the
           # already-attached case; the deploy itself must not fail on it.
-          npx wrangler pages domain add take-your-day.humza.website --project-name take-your-day || echo "Custom domain add skipped (already attached or not permitted) — continuing."
+          npx wrangler pages domains add take-your-day.humza.website --project-name take-your-day || echo "Custom domain add skipped (already attached or not permitted) — continuing."
 
       - name: Check API health
         env:
