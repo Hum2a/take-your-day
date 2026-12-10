@@ -1,18 +1,54 @@
-// The only maths that can break: stat XP / ranks and Confidant points.
-// Everything here is pure and covered by tests in src/lib/logic.test.ts.
-// Rules (from the plan): 10 XP per stat rank, ranks 1-5; a normal task is
-// +1 XP, a hard task is +2 XP, per tagged stat. A completed task tagged
-// with a Confidant gives that Confidant +1 point (hard tasks count double,
-// +2). A Confidant ranks up at 3 points per rank (rank 1 -> 2 needs 3
-// points, and so on), capped at rank 10.
+// The only maths that can break: stat XP / ranks, Confidant points,
+// weather, stat gates, Confidant abilities, recurring-task rollover and
+// Mementos floors. Everything here is pure and covered by tests in
+// src/lib/logic.test.ts.
+//
+// Rules (from the plan):
+// - 10 XP per stat rank, ranks 1-5; a normal task is +1 XP, a hard task
+//   is +2 XP, per tagged stat.
+// - A completed task tagged with a Confidant gives that Confidant +1 point
+//   (hard tasks count double, +2). A Confidant ranks up at 3 points per
+//   rank, capped at rank 10.
+// - Weather: on a rainy day outdoor tasks are blocked and indoor tasks
+//   earn +1 bonus XP.
+// - Arcana affinity: every Arcana maps to one stat. A task tagged with a
+//   Confidant whose Arcana stat is one of the task's stats earns +1 bond
+//   point (affinity bonus).
+// - Confidant abilities (real perks, not badges):
+//   Rank 3 "Training Partner" — tasks with this Confidant that train the
+//     Arcana stat give +1 extra XP in that stat.
+//   Rank 6 "Deep Bond" — tasks with this Confidant give +1 extra bond point.
+//   Rank 9 "Kindred" — completing any task with this Confidant also gives
+//     +1 XP in the Arcana stat, even if the task is not tagged with it.
+// - Stat gates: a Confidant rank-up can require a stat rank first. While a
+//   gate is unmet, bond points stop at the threshold (3 points) and the
+//   rank-up waits — never a surprise, the card shows the requirement.
+// - Mementos depths: recurring tasks repeat. Every 5 recurring-task
+//   completions in one week clears a floor and grants +2 Proficiency XP,
+//   once per floor per week.
 
-import type { Confidant, Difficulty, StatKey, Task } from './types'
+import type {
+  Confidant,
+  DayLog,
+  Difficulty,
+  StatGate,
+  StatKey,
+  TargetStep,
+  Task,
+  Weather,
+} from './types'
 
 export const XP_PER_RANK = 10
 export const MAX_STAT_RANK = 5
 export const MAX_CONFIDANT_RANK = 10
 /** Confidant points needed to go from one rank to the next. */
 export const CONFIDANT_POINTS_PER_RANK = 3
+/** Recurring-task completions in a week that clear one Mementos floor. */
+export const FLOOR_COMPLETIONS = 5
+/** XP granted when a Mementos floor is cleared (goes to Proficiency). */
+export const FLOOR_BONUS_XP = 2
+/** XP granted when a Calling Card target (Palace) is cleared. */
+export const TARGET_CLEAR_XP = 3
 
 export function xpForDifficulty(difficulty: Difficulty): number {
   return difficulty === 'hard' ? 2 : 1
@@ -30,18 +66,121 @@ export function xpToNextRank(xp: number): number {
   return rank * XP_PER_RANK - xp
 }
 
-/** XP earned towards each stat by completing a task. */
-export function taskXp(task: Pick<Task, 'stats' | 'difficulty'>): Partial<Record<StatKey, number>> {
+/* ---------------- Arcana affinity ---------------- */
+
+/** Each Arcana maps to the stat it is tied to. Used for the affinity
+ *  bonus and for the Training Partner / Kindred abilities. */
+export const ARCANA_STATS: Record<string, StatKey> = {
+  Fool: 'proficiency',
+  Magician: 'knowledge',
+  Priestess: 'knowledge',
+  Empress: 'charm',
+  Emperor: 'proficiency',
+  Hierophant: 'kindness',
+  Lovers: 'charm',
+  Chariot: 'guts',
+  Strength: 'guts',
+  Hermit: 'knowledge',
+  Fortune: 'proficiency',
+  Justice: 'kindness',
+  'Hanged Man': 'guts',
+  Death: 'guts',
+  Temperance: 'kindness',
+  Devil: 'charm',
+  Tower: 'proficiency',
+  Star: 'charm',
+  Moon: 'knowledge',
+  Sun: 'charm',
+  Judgement: 'proficiency',
+  World: 'kindness',
+}
+
+/** The stat an Arcana is tied to. Unknown/free-text Arcana default to
+ *  Proficiency so the affinity never silently disappears. */
+export function arcanaStat(arcana: string): StatKey {
+  return ARCANA_STATS[arcana] ?? 'proficiency'
+}
+
+/** Does this task train the Confidant's Arcana stat? */
+export function hasAffinity(task: Pick<Task, 'stats'>, confidant: Pick<Confidant, 'arcana'>): boolean {
+  return task.stats.includes(arcanaStat(confidant.arcana))
+}
+
+/* ---------------- Weather ---------------- */
+
+/** True when the task cannot be done in this weather. Only outdoor tasks
+ *  on rainy days are blocked. */
+export function isOutdoorBlocked(task: Pick<Task, 'setting'>, weather?: Weather): boolean {
+  return weather === 'rainy' && task.setting === 'outdoor'
+}
+
+/** True when the task earns the rain bonus: an indoor task on a rainy day. */
+export function hasRainBonus(task: Pick<Task, 'setting'>, weather?: Weather): boolean {
+  return weather === 'rainy' && task.setting === 'indoor'
+}
+
+/* ---------------- Task XP ---------------- */
+
+export interface TaskXpOptions {
+  /** Weather of the day the task is completed on. */
+  weather?: Weather
+  /** The Confidant the task is tagged with, if any. Needed for the
+   *  Training Partner (rank 3) and Kindred (rank 9) abilities. */
+  confidant?: Confidant
+}
+
+/**
+ * XP earned towards each stat by completing a task.
+ * Base: +1 normal / +2 hard per tagged stat. Rainy-day indoor tasks get
+ * +1. Training Partner (Confidant rank 3+): +1 extra in the Arcana stat
+ * when the task trains it. Kindred (rank 9+): +1 in the Arcana stat even
+ * when the task does not train it.
+ * With no options passed, this is exactly the MVP behaviour.
+ */
+export function taskXp(
+  task: Pick<Task, 'stats' | 'difficulty' | 'setting'>,
+  opts: TaskXpOptions = {},
+): Partial<Record<StatKey, number>> {
   const gained = xpForDifficulty(task.difficulty)
   const out: Partial<Record<StatKey, number>> = {}
   for (const stat of task.stats) out[stat] = gained
+  if (hasRainBonus(task, opts.weather)) {
+    for (const stat of task.stats) out[stat] = (out[stat] ?? 0) + 1
+  }
+  const c = opts.confidant
+  if (c) {
+    const affinityStat = arcanaStat(c.arcana)
+    if (c.rank >= 3 && task.stats.includes(affinityStat)) {
+      // Training Partner: +1 extra XP in the Arcana stat.
+      out[affinityStat] = (out[affinityStat] ?? 0) + 1
+    }
+    if (c.rank >= 9 && !task.stats.includes(affinityStat)) {
+      // Kindred: +1 XP in the Arcana stat even when untagged.
+      out[affinityStat] = (out[affinityStat] ?? 0) + 1
+    }
+  }
   return out
 }
 
-/** Confidant points earned by completing a task (0 if not tagged). */
-export function confidantPointsFor(task: Pick<Task, 'difficulty' | 'confidantId'>): number {
+/* ---------------- Confidant points ---------------- */
+
+/**
+ * Confidant points earned by completing a task (0 if not tagged).
+ * Base: +1 normal / +2 hard. Affinity bonus: +1 when the task trains the
+ * Confidant's Arcana stat. Deep Bond (rank 6+): +1 extra point.
+ * With no Confidant passed, this is exactly the MVP behaviour.
+ */
+export function confidantPointsFor(
+  task: Pick<Task, 'stats' | 'difficulty' | 'confidantId'>,
+  confidant?: Confidant,
+): number {
   if (!task.confidantId) return 0
-  return task.difficulty === 'hard' ? 2 : 1
+  let points = task.difficulty === 'hard' ? 2 : 1
+  if (confidant) {
+    if (hasAffinity(task, confidant)) points += 1
+    if (confidant.rank >= 6) points += 1 // Deep Bond
+  }
+  return points
 }
 
 /**
@@ -65,6 +204,42 @@ export function applyConfidantPoints(
   return { confidant: { ...confidant, rank, points: current }, rankedUp }
 }
 
+/** The gate, if any, for unlocking `targetRank` on this Confidant. */
+export function gateForRank(confidant: Confidant, targetRank: number): StatGate | undefined {
+  return (confidant.gates ?? []).find((g) => g.rank === targetRank)
+}
+
+/**
+ * Apply Confidant points with stat gates enforced. If the next rank-up is
+ * gated and the user's stat rank is too low, points stop at the threshold
+ * (CONFIDANT_POINTS_PER_RANK) and `blockedByGate` names the gate — the
+ * rank-up waits until the stat catches up. Points are never lost: once
+ * the gate is met, the held points rank the Confidant up immediately.
+ */
+export function applyConfidantPointsWithGates(
+  confidant: Confidant,
+  points: number,
+  statRanks: Record<StatKey, number>,
+): { confidant: Confidant; rankedUp: boolean; blockedByGate: StatGate | null } {
+  let current = { ...confidant, points: confidant.points + points }
+  let rankedUp = false
+  let blockedByGate: StatGate | null = null
+  // Loop, but stop at the first gated rank-up that is not yet allowed.
+  while (current.rank < MAX_CONFIDANT_RANK && current.points >= CONFIDANT_POINTS_PER_RANK) {
+    const nextRank = current.rank + 1
+    const gate = gateForRank(current, nextRank)
+    if (gate && (statRanks[gate.stat] ?? 1) < gate.statRank) {
+      current = { ...current, points: CONFIDANT_POINTS_PER_RANK }
+      blockedByGate = gate
+      break
+    }
+    current = { ...current, rank: nextRank, points: current.points - CONFIDANT_POINTS_PER_RANK }
+    rankedUp = true
+  }
+  if (current.rank >= MAX_CONFIDANT_RANK) current = { ...current, points: 0 }
+  return { confidant: current, rankedUp, blockedByGate }
+}
+
 /** Stat ranks before/after applying a set of XP gains. */
 export function rankUpsFromXp(
   before: Record<StatKey, number>,
@@ -78,4 +253,73 @@ export function rankUpsFromXp(
     if (newRank > oldRank) ups.push({ key: stat, rank: newRank })
   }
   return ups
+}
+
+/** Human-readable list of the abilities a Confidant currently has. */
+export function confidantAbilities(confidant: Confidant): string[] {
+  const stat = arcanaStat(confidant.arcana)
+  const statLabel = stat.charAt(0).toUpperCase() + stat.slice(1)
+  const out: string[] = []
+  if (confidant.rank >= 3) {
+    out.push(`Training Partner (Rank 3): tasks with ${confidant.name} that train ${statLabel} give +1 extra XP.`)
+  }
+  if (confidant.rank >= 6) {
+    out.push(`Deep Bond (Rank 6): tasks with ${confidant.name} give +1 extra bond point.`)
+  }
+  if (confidant.rank >= 9) {
+    out.push(`Kindred (Rank 9): any task with ${confidant.name} also gives +1 ${statLabel} XP.`)
+  }
+  return out
+}
+
+/* ---------------- Recurring tasks & Mementos depths ---------------- */
+
+/**
+ * Roll recurring tasks forward: a daily task completed before today
+ * becomes open again; a weekly task completed before this week's Monday
+ * becomes open again. One-off tasks are untouched. Pure — call it when
+ * the app loads and when the date changes.
+ */
+export function rolloverRecurring(tasks: Task[], today: string, weekStart: string): Task[] {
+  return tasks.map((t) => {
+    if (!t.done || !t.doneDate) return t
+    if (t.recurring === 'daily' && t.doneDate < today) {
+      return { ...t, done: false, doneDate: undefined }
+    }
+    if (t.recurring === 'weekly' && t.doneDate < weekStart) {
+      return { ...t, done: false, doneDate: undefined }
+    }
+    return t
+  })
+}
+
+/** How many recurring-task completions are recorded in the given week.
+ *  Counts from the day logs, so rollover never erases the history. */
+export function weeklyRecurringCompletions(
+  days: Record<string, DayLog>,
+  tasks: Task[],
+  weekStart: string,
+): number {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  let count = 0
+  for (const [date, log] of Object.entries(days)) {
+    if (date < weekStart) continue
+    for (const id of log.completed) {
+      const task = byId.get(id)
+      if (task && task.recurring && task.recurring !== 'none') count += 1
+    }
+  }
+  return count
+}
+
+/** Floors cleared from a completion count (5 completions = 1 floor). */
+export function floorsCleared(completions: number): number {
+  return Math.floor(completions / FLOOR_COMPLETIONS)
+}
+
+/* ---------------- Calling Card targets ---------------- */
+
+/** True when every step of a target is done. */
+export function targetIsComplete(steps: TargetStep[]): boolean {
+  return steps.length > 0 && steps.every((s) => s.done)
 }

@@ -18,6 +18,42 @@ export const STATS: { key: StatKey; label: string; blurb: string }[] = [
   { key: 'proficiency', label: 'Proficiency', blurb: 'Practise a skill. Make something. Get it done.' },
 ]
 
+/** What a stat rank unlocks. Rank 1 is where everyone starts. The unlock
+ *  is copy on the rank-up screen plus the real mechanic named in it:
+ *  every rank opens Confidant gates that need that stat at that rank. */
+export const STAT_UNLOCKS: Record<StatKey, Record<number, string>> = {
+  knowledge: {
+    2: 'You can follow a difficult book or course without getting lost.',
+    3: 'Confidants who need Knowledge 3 can now rank up with you.',
+    4: 'Hard Knowledge tasks feel like normal ones — you have done the reading.',
+    5: 'MAX RANK — you are the person people ask when they need to know something.',
+  },
+  guts: {
+    2: 'Cold calls and hard conversations stop feeling impossible.',
+    3: 'Confidants who need Guts 3 can now rank up with you.',
+    4: 'You can say no to something big without apologising for it.',
+    5: 'MAX RANK — fear still shows up, but it no longer decides for you.',
+  },
+  charm: {
+    2: 'First impressions land. People remember your name.',
+    3: 'Confidants who need Charm 3 can now rank up with you.',
+    4: 'You can walk into a room full of strangers and find your people.',
+    5: 'MAX RANK — you light up a room just by being in it.',
+  },
+  kindness: {
+    2: 'People start coming to you when they need help.',
+    3: 'Confidants who need Kindness 3 can now rank up with you.',
+    4: 'Your help changes the shape of someone else’s week.',
+    5: 'MAX RANK — kindness is not a mood for you any more, it is a habit.',
+  },
+  proficiency: {
+    2: 'Tools stop fighting you. Your hands know what to do.',
+    3: 'Confidants who need Proficiency 3 can now rank up with you.',
+    4: 'You can finish a project you would once have abandoned.',
+    5: 'MAX RANK — you make things, and you finish them.',
+  },
+}
+
 export type Slot = 'morning' | 'afternoon' | 'evening'
 export const SLOTS: { key: Slot; label: string }[] = [
   { key: 'morning', label: 'Morning' },
@@ -26,6 +62,21 @@ export const SLOTS: { key: Slot; label: string }[] = [
 ]
 
 export type Difficulty = 'normal' | 'hard'
+
+/** Weather for a day. Sunny is the default. Rain changes what works:
+ *  outdoor tasks are blocked, indoor tasks earn a +1 rain bonus. */
+export type Weather = 'sunny' | 'cloudy' | 'rainy'
+export const WEATHERS: { key: Weather; label: string; icon: string; blurb: string }[] = [
+  { key: 'sunny', label: 'Sunny', icon: '☀', blurb: 'A clear day. Anything goes.' },
+  { key: 'cloudy', label: 'Cloudy', icon: '☁', blurb: 'Grey, but fine. Anything goes.' },
+  { key: 'rainy', label: 'Rainy', icon: '☂', blurb: 'Rain day: outdoor tasks are off, indoor tasks earn +1 XP.' },
+]
+
+/** Where a task happens. 'any' is the default; 'outdoor' tasks are blocked
+ *  on rainy days, 'indoor' tasks earn the rain bonus. */
+export type TaskSetting = 'any' | 'indoor' | 'outdoor'
+
+export type Recurrence = 'none' | 'daily' | 'weekly'
 
 export interface Task {
   id: string
@@ -39,6 +90,24 @@ export interface Task {
   date?: string
   done: boolean
   doneDate?: string // ISO date it was completed
+  /** Free actions never consume a time slot (a quick call, a 10-min tidy). */
+  freeAction?: boolean
+  setting?: TaskSetting
+  /** Recurring tasks live in Mementos and repeat — they are never "done forever". */
+  recurring?: Recurrence
+  /** If this task is a sub-request of a Calling Card target. */
+  targetId?: string
+  /** Fusion: ids of the two tasks this one was fused from, if any. */
+  fusedFrom?: string[]
+}
+
+/** A stat gate on a Confidant rank-up: to reach `rank`, the user must
+ *  already hold `stat` at `statRank`. Shown upfront on the card, never a
+ *  surprise. */
+export interface StatGate {
+  rank: number // confidant rank being unlocked
+  stat: StatKey
+  statRank: number
 }
 
 export interface Confidant {
@@ -52,13 +121,65 @@ export interface Confidant {
   /** Points towards the next rank. */
   points: number
   note: string
+  /** Short memories written at rank-up moments. */
+  memories?: string[]
+  /** Optional stat gates for later ranks. */
+  gates?: StatGate[]
+  /** ISO date the Confidant was last seen / a task with them completed. */
+  lastSeenDate?: string
 }
 
-/** A day's record: which tasks filled which slots, and what got done. */
+/** A big goal with a Calling Card: a target, a date to "steal its heart",
+ *  and sub-requests. Clearing it is a Palace clear. */
+export interface Target {
+  id: string
+  title: string
+  /** ISO date the target is to be cleared by. */
+  date: string
+  /** The stat the Palace-clear reward (+3 XP) goes to. */
+  rewardStat: StatKey
+  status: 'active' | 'cleared'
+  clearedDate?: string
+  createdAt: string
+}
+
+/** A sub-request of a Calling Card target. Kept separate from Task so a
+ *  target's steps never clog the Mementos board. */
+export interface TargetStep {
+  id: string
+  targetId: string
+  title: string
+  done: boolean
+  doneDate?: string
+}
+
+/** A big real deadline (exam, launch, trip) shown on the calendar like a
+ *  Palace deadline, with a countdown. */
+export interface Deadline {
+  id: string
+  title: string
+  date: string // ISO date
+  note?: string
+}
+
+/** A downtime activity: a book, a film, a place to go. Completing one
+ *  earns +1 XP in its stat. */
+export type DowntimeKind = 'book' | 'film' | 'place'
+export interface DowntimeItem {
+  id: string
+  title: string
+  kind: DowntimeKind
+  stat: StatKey
+  done: boolean
+  doneDate?: string
+}
+
+/** A day's record: which tasks filled which slots, what got done, and the weather. */
 export interface DayLog {
   date: string // YYYY-MM-DD
   slots: Partial<Record<Slot, string>> // slot -> task id
   completed: string[] // task ids completed that day
+  weather?: Weather
 }
 
 export interface AppState {
@@ -67,6 +188,16 @@ export interface AppState {
   /** XP per stat, keyed by StatKey. */
   xp: Record<StatKey, number>
   days: Record<string, DayLog>
+  deadlines: Deadline[]
+  targets: Target[]
+  targetSteps: TargetStep[]
+  downtime: DowntimeItem[]
+  /** Mementos floors cleared: every 5 recurring-task completions in a week
+   *  clears a floor and grants +2 Proficiency XP (see logic.ts). */
+  mementosFloors: number
+  /** Floors already paid out, per ISO week-start date, so a floor is only
+   *  ever rewarded once. */
+  floorPaid: Record<string, number>
   createdAt: string
 }
 
@@ -76,6 +207,12 @@ export function emptyState(): AppState {
     confidants: [],
     xp: { knowledge: 0, guts: 0, charm: 0, kindness: 0, proficiency: 0 },
     days: {},
+    deadlines: [],
+    targets: [],
+    targetSteps: [],
+    downtime: [],
+    mementosFloors: 0,
+    floorPaid: {},
     createdAt: new Date().toISOString(),
   }
 }
@@ -85,6 +222,27 @@ export function todayISO(d = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+export function addDaysISO(iso: string, delta: number): string {
+  const d = new Date(`${iso}T12:00:00`)
+  d.setDate(d.getDate() + delta)
+  return todayISO(d)
+}
+
+/** ISO date of the Monday starting the week that contains `iso`. */
+export function weekStartISO(iso: string): string {
+  const d = new Date(`${iso}T12:00:00`)
+  const offset = (d.getDay() + 6) % 7 // Monday-first
+  d.setDate(d.getDate() - offset)
+  return todayISO(d)
+}
+
+/** Whole days from `from` until `to` (negative if `to` is in the past). */
+export function daysUntil(fromISO: string, toISO: string): number {
+  const a = new Date(`${fromISO}T12:00:00`).getTime()
+  const b = new Date(`${toISO}T12:00:00`).getTime()
+  return Math.round((b - a) / 86_400_000)
 }
 
 export function uid(): string {
