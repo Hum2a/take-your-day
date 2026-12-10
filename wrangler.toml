@@ -1,11 +1,10 @@
-// Wrangler config for Take Your Day — groundwork only, NOT deployed.
-// Cloudflare is not connected in this checkout, so `wrangler deploy` has
-// never been run and must not be assumed to work until the account is linked.
-// Two pieces, matching the plan:
-//   1. Cloudflare Pages hosts the Vite frontend (the PWA).
-//   2. A Worker serves the Hono API in server/ (see wrangler.worker.toml).
-// The frontend talks to the Worker at VITE_API_URL; with no API configured
-// it runs in local mode on localStorage (see src/lib/store.ts).
+// Cloudflare Pages config for the Vite frontend (the PWA).
+// Deploy with: npm run deploy:web
+//   which runs: wrangler pages deploy dist --project-name take-your-day --branch main
+// The API Worker is wrangler.worker.toml, not this file.
+// Do not set account_id. The deploy passes CLOUDFLARE_ACCOUNT_ID.
+// The frontend talks to the Worker at VITE_API_URL (baked in at build time).
+// With no VITE_API_URL it stays in local mode on localStorage (src/lib/store.ts).
 name = "take-your-day"
 compatibility_date = "2026-12-10"
 pages_build_output_dir = "dist"

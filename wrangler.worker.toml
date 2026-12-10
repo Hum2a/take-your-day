@@ -1,12 +1,13 @@
-# Wrangler config for the Hono API Worker — groundwork only, NOT deployed.
-# Deploy with: wrangler deploy -c wrangler.worker.toml
-# (after `wrangler login` / linking the Cloudflare account — not done here).
+# Wrangler config for the Hono API Worker.
+# Deploy: npm run deploy:api
+#   or:  npx wrangler deploy -c wrangler.worker.toml
+# Do not set account_id. The deploy passes CLOUDFLARE_ACCOUNT_ID.
+# DATABASE_URL is a Worker secret, never a var in this file:
+#   printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
+# nodejs_compat lets the Neon HTTP driver and Drizzle use Node built-ins
+# if the bundle touches them. Do not enable nodejs_compat_populate_process_env:
+# the API reads DATABASE_URL from the Worker binding, not process.env.
 name = "take-your-day-api"
 main = "server/src/index.ts"
 compatibility_date = "2026-12-10"
-
-# Set in the Cloudflare dashboard (Worker > Settings > Variables) or via:
-#   wrangler secret put DATABASE_URL -c wrangler.worker.toml
-# DATABASE_URL is the Neon Postgres connection string. Do NOT commit it.
-# [vars]
-# DATABASE_URL = ""
+compatibility_flags = ["nodejs_compat"]

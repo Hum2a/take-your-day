@@ -14,7 +14,7 @@ Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 - **Stats** — Knowledge, Guts, Charm, Kindness, Proficiency. 10 XP per rank, Rank 1–5, with a rank-up celebration screen when you hit a new rank.
 - **Confidants** — add a real person (name, Arcana, colour, note). Completing a task tagged with them earns bond points: 3 points = one rank up, Rank 1–10.
 - **Calendar** — month view. Days with completed tasks get a dot; days where every slotted task was cleared get a starburst. Tap a day to see what you did. Missed days just stay empty — no punishment.
-- **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP.
+- **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP. When `VITE_API_URL` points at a reachable API, the same state is also stored server-side.
 
 ## What v1 adds (on top of the MVP)
 
@@ -31,52 +31,114 @@ Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
 ## What is deliberately NOT built yet
 
-Part-time jobs, seasons/events, Hideout, All-Out Attack screen, local-spots map, New Game+, accounts, sync, second themes, battles/combat. The code is structured for them (see the plan's tiers), but they are not in v1.
+Part-time jobs, seasons/events, Hideout, All-Out Attack screen, local-spots map, New Game+, accounts, second themes, battles/combat. The code is structured for them (see the plan's tiers), but they are not in v1. Login is still a later step. Single-user sync to Neon is wired when `DATABASE_URL` is set on the Worker.
 
 ## Run it locally
 
 ```bash
 npm ci
 npm run dev        # Vite dev server — open the URL it prints
-npm run test       # Vitest unit tests (XP/rank maths, Confidant points)
-npm run typecheck  # tsc
+npm run dev:api    # Hono API via wrangler dev (in-memory stub unless .dev.vars sets DATABASE_URL)
+npm run test       # Vitest: XP/rank maths, API stub + Neon (mocked), PWA shell
+npm run typecheck  # tsc for the app and server/tsconfig.json
 npm run build      # typecheck + production build into dist/
 npm run preview    # serve the production build locally
 ```
 
-Node 24 is used here (`node -v` → 24.x). Node 22+ should work.
+Node 22+ is enough (`node -v`). Node 24 works too.
+
+The frontend talks to the API only when `VITE_API_URL` is set (`.env`, see `.env.example`). It checks `GET /api/health` and shows **Synced** when that responds ok, **Local mode — not synced** when the API is configured but unreachable, and **Local mode** when `VITE_API_URL` is unset. Leave that logic as it is.
+
+`npm run dev:api` reads Worker bindings from gitignored `.dev.vars`, not from `.env`:
+
+```bash
+# .dev.vars
+DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
+```
+
+Without that line the API stays on the in-memory stub and health reports `database: "local-memory-stub"`.
+
+Apply the SQL migrations to a database you were given. The shared Neon database already has `0001_init.sql` applied. `0002_v1.sql` is in the repo and is safe to apply again (`IF NOT EXISTS`):
+
+```bash
+npm run db:migrate   # uses DATABASE_URL from the environment or gitignored .env
+```
 
 ## Phone / PWA — portrait first
 
 - Layout is a phone column: **max-width 430px, centred** on desktop, full-bleed on a phone. Big (44px+) touch targets, safe-area insets for notches.
 - `public/manifest.webmanifest` — name "Take Your Day", `display: standalone`, `orientation: portrait`, red/black theme colour, original starburst icons (`public/icons/icon.svg`, `icon-192.png`, `icon-512.png`).
-- `public/sw.js` — service worker caching the app shell for offline use. It is registered only in production builds.
+- `public/sw.js` — service worker caching the app shell for offline use. It is registered only in production builds. Requests whose path starts with `/api/` are not intercepted and are not written into the cache, including cross-origin calls to the Worker.
 - **Install on Android:** open the deployed site in Chrome → ⋮ menu → "Add to Home screen" / "Install app". It opens full-screen, portrait, like a native app.
 - **Not verified on a real phone here** — the portrait CSS and manifest were checked by inspection and by serving the production build, not by installing on a device. Install it and check the layout before trusting it.
 
-## Backend groundwork (stubbed — read this before wiring anything up)
-
-The stack is the user's normal one: **Hono API + Neon Postgres (Drizzle ORM) on Cloudflare**. None of it is connected in this checkout, and nothing is deployed.
+## Backend
 
 | Piece | Status |
 |---|---|
-| Hono API (`server/src/index.ts`) | Written. `GET /api/health`, `GET /api/state`, `PUT /api/state`. Stores state **in memory only** and reports `database: "local-memory-stub"` in health. Swap the store for Drizzle (see below) — routes and JSON shapes stay the same. |
-| Drizzle schema (`server/src/db/schema.ts`) | Written: `user_state`, `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`. SQL mirrors in `server/src/db/migrations/0001_init.sql` and `0002_v1.sql` (apply 0002 after 0001). |
-| Neon connection (`server/src/db.ts`) | Written (`getDb`, Neon HTTP driver). Only used when `DATABASE_URL` is set. |
-| Cloudflare (`wrangler.toml`, `wrangler.worker.toml`) | Groundwork only. Pages hosts `dist/`; the Worker serves the API. **Never deployed — Cloudflare is not connected here.** |
-| Frontend sync (`src/lib/store.ts`) | If `VITE_API_URL` is set and the API answers `/api/health`, state is pushed on change; if the API is unreachable the app keeps working locally and shows **"Local mode — not synced"** in the header. With no `VITE_API_URL` it shows "Local mode". |
+| Hono API (`server/src/index.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way, including the v1 fields. |
+| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql` then `0002_v1.sql`. |
+| Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
+| Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
+| Cloudflare | Pages hosts `dist/` (`wrangler.toml`). The Worker serves the API (`wrangler.worker.toml`, `nodejs_compat`). Live URLs are TBD until the first Deploy workflow run. |
+| Frontend sync (`src/lib/store.ts`) | `VITE_API_URL` plus `/api/health`, as described above. |
 
-### What Humza / another agent must supply to go live
+Auth is not built. The fixed user id is a placeholder until accounts exist.
 
-1. **Neon database** — create a project at Neon, copy its connection string. Put it in `.env` as `DATABASE_URL` (see `.env.example` — placeholders only, never commit `.env`). Apply `server/src/db/migrations/0001_init.sql` and then `0002_v1.sql` in the Neon SQL console, or run `npm run db:push`.
-2. **Wire the API to Neon** — in `server/src/index.ts`, replace the in-memory `memoryState` with `getDb(c.env.DATABASE_URL)` calls against the `user_state` table (single row per user; the MVP has no accounts, so use a fixed user id). Keep the same routes and the same `AppState` JSON shape. `GET /api/health` should then report `database: "neon"`.
-3. **Cloudflare** — connect the Cloudflare account (`wrangler login`), set the Worker secret (`wrangler secret put DATABASE_URL -c wrangler.worker.toml`), deploy the Worker, then deploy the frontend to Cloudflare Pages with `VITE_API_URL` set to the Worker URL.
-4. **GitHub repo** — create `Hum2a/take-your-day` (public) and push this directory. The GitHub connector in this environment cannot create repos (403 — same permission gap as the Dependabot merges), so use the browser route as was done for `postmark-valley`.
+CORS allows `https://take-your-day.pages.dev`, its subdomains, and localhost. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins, such as a custom domain. Do not guess that domain in the toml.
 
-### Env vars (`.env.example` — placeholders only)
+## Deploy
 
-- `VITE_API_URL` — Hono Worker URL, or empty for local-only mode.
-- `DATABASE_URL` — Neon Postgres connection string. Secret, never committed.
+Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`. `account_id` is not in those files; Wrangler receives `CLOUDFLARE_ACCOUNT_ID` from the environment.
+
+### Where values live
+
+| Name | Where |
+|---|---|
+| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. The database behind the GitHub secret already has `0001_init.sql` applied. Run `npm run db:migrate` to apply `0002_v1.sql` as well. |
+| `CLOUDFLARE_API_TOKEN` | GitHub Actions secret. Locally: `wrangler login`, or this token in the shell. Not in `.env.deploy`. |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret. Locally: gitignored `.env.deploy` (copy from `.env.deploy.example`). |
+| `VITE_API_URL` | GitHub Actions **variable**, not a secret. Locally: the environment or `.env.deploy`. Public Worker origin, no path and no trailing slash. Leave it empty until the first Worker deploy prints a `https://….workers.dev` URL. |
+
+Minimum Cloudflare API token permissions: **Workers Scripts Edit**, **Cloudflare Pages Edit**, **Account read**.
+
+### First deploy (GitHub)
+
+The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. A push to `main`, including this merge, does not deploy.
+
+1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `DATABASE_URL` are set on `Hum2a/take-your-day`. Do not recreate them with a guessed value.
+2. Leave the `VITE_API_URL` variable unset.
+3. Actions → **Deploy** → **Run workflow** on `main`.
+4. The job deploys the Worker, then runs `printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml` so the value is not echoed. If `VITE_API_URL` is empty, the frontend build uses the `workers.dev` URL printed by that Worker deploy. Pages is deployed with `wrangler pages deploy dist --project-name take-your-day --branch main` only (no preview branch).
+5. The job curls `<origin>/api/health` and fails unless the body has `ok: true` and `database: "neon"`.
+6. Copy the printed `workers.dev` origin into the `VITE_API_URL` repository variable (and into `.env.deploy` if you deploy from a machine). Live Pages and Worker URLs stay TBD until this run finishes. This README does not contain them.
+
+### Redeploy
+
+Run the same **Deploy** workflow again. With `VITE_API_URL` set, the build uses that variable. With it still empty, the build uses the URL wrangler prints on that run.
+
+From a machine, after `.env.deploy` exists and Wrangler is authenticated:
+
+```bash
+printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
+npm run deploy:api    # wrangler deploy -c wrangler.worker.toml
+npm run deploy:web    # build with VITE_API_URL, then pages deploy --branch main
+npm run deploy        # API, then web
+```
+
+`deploy:web` requires `VITE_API_URL` in the environment or in `.env.deploy`. A non-empty shell value wins over the file. Do not commit `.env`, `.env.deploy`, or `.dev.vars`.
+
+## Env files (placeholders only)
+
+`.env.example` → `.env` (gitignored):
+
+- `VITE_API_URL` — Worker origin for local Vite, or empty for local-only mode.
+- `DATABASE_URL` — Neon connection string for `npm run db:migrate` and `npm run db:push`.
+
+`.env.deploy.example` → `.env.deploy` (gitignored):
+
+- `CLOUDFLARE_ACCOUNT_ID`
+- `VITE_API_URL`
 
 ## File layout
 
@@ -85,7 +147,7 @@ take-your-day/
   index.html                  # viewport, manifest, theme-color, PWA meta
   public/
     manifest.webmanifest      # PWA manifest (portrait, standalone)
-    sw.js                     # offline app-shell service worker
+    sw.js                     # offline app-shell service worker (does not cache /api/)
     icons/                    # original starburst icons (svg, 192, 512)
   src/
     App.tsx                   # all screens (Today, Mementos, Stats, Confidants, Calendar, Velvet) + overlays
@@ -94,24 +156,30 @@ take-your-day/
     lib/
       types.ts                # data model (Task, Confidant, DayLog, Target, Deadline, Downtime, AppState)
       logic.ts                # XP/rank + Confidant-points + weather/gates/abilities/recurring maths (pure)
-      logic.test.ts           # Vitest tests for that maths (30 tests)
+      logic.test.ts           # Vitest tests for that maths
       store.ts                # localStorage + optional API sync
   server/
-    src/index.ts              # Hono API (in-memory stub until Neon is wired)
-    src/db.ts                 # Neon/Drizzle connection helper
+    src/index.ts              # Hono API (Neon when DATABASE_URL is bound, else stub)
+    src/db.ts                 # getDb() — Neon HTTP driver
     src/db/schema.ts          # Drizzle schema (MVP + v1 tables)
     src/db/migrations/0001_init.sql
-    src/db/migrations/0002_v1.sql   # v1 fields/tables — apply after 0001
-  wrangler.toml               # Cloudflare Pages groundwork (not deployed)
-  wrangler.worker.toml        # Cloudflare Worker groundwork (not deployed)
+    src/db/migrations/0002_v1.sql
+  scripts/                    # deploy-api, deploy-web, db-migrate
+  .github/workflows/deploy.yml
+  wrangler.toml               # Pages. No account_id.
+  wrangler.worker.toml        # Worker. No account_id, no DATABASE_URL.
   drizzle.config.ts           # needs DATABASE_URL to run
   .env.example
+  .env.deploy.example
+  AGENTS.md                   # deploy handoff for the next agent
 ```
 
 ## Known limits (honest list)
 
 - The Windows/desktop layout is the phone column centred on a dark background — intentional, not a bug.
 - Undoing a completed task removes the completion but does not claw back XP (deliberate — see the comment in `App.tsx`).
-- The API is an in-memory stub: if the Worker restarts, server-side state is lost. Local mode (localStorage) is the source of truth until Neon is wired up.
-- No tests for the UI itself — only the XP/Confidant maths is unit-tested. No e2e.
+- Without a `DATABASE_URL` binding, server-side state is in memory and dies with the isolate. localStorage still works. With the binding, the row in `user_state` is the server copy. There is still one fixed user and no auth.
+- The normalized tables (`tasks`, `confidants`, `day_logs`, and the v1 tables) are not filled by the API yet. v1 data rides inside the `user_state` JSON.
+- API routes are unit-tested with a mocked database. There is no browser e2e and no test that talks to a real Neon host.
 - Not installed or played on a real phone in this environment.
+- Live Cloudflare URLs are not known until the first Deploy workflow run.
