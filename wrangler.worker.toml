@@ -1,0 +1,12 @@
+# Wrangler config for the Hono API Worker — groundwork only, NOT deployed.
+# Deploy with: wrangler deploy -c wrangler.worker.toml
+# (after `wrangler login` / linking the Cloudflare account — not done here).
+name = "take-your-day-api"
+main = "server/src/index.ts"
+compatibility_date = "2026-12-10"
+
+# Set in the Cloudflare dashboard (Worker > Settings > Variables) or via:
+#   wrangler secret put DATABASE_URL -c wrangler.worker.toml
+# DATABASE_URL is the Neon Postgres connection string. Do NOT commit it.
+# [vars]
+# DATABASE_URL = ""
