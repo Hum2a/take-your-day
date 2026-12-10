@@ -1,0 +1,115 @@
+# Production deploy for Take Your Day.
+# Dispatch-only on purpose: another agent pushes app features to main, and a
+# push trigger would publish that work as soon as it lands. Run this workflow
+# from the Actions tab when main is ready to ship.
+#
+# VITE_API_URL is a repository variable. It is empty until the Worker exists.
+# When it is empty, this workflow uses the workers.dev URL printed by
+# `wrangler deploy` for the frontend build and the health check.
+
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Deploy API Worker
+        id: deploy_api
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy -c wrangler.worker.toml
+
+      - name: Set Worker DATABASE_URL secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "Repository secret DATABASE_URL is missing."
+            exit 1
+          fi
+          # stdin only. Do not echo the value. Wrangler trims trailing whitespace.
+          printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
+
+      - name: Resolve API URL
+        id: api_url
+        env:
+          CONFIGURED_URL: ${{ vars.VITE_API_URL }}
+          COMMAND_OUTPUT: ${{ steps.deploy_api.outputs.command-output }}
+          COMMAND_STDERR: ${{ steps.deploy_api.outputs.command-stderr }}
+          DEPLOYMENT_URL: ${{ steps.deploy_api.outputs.deployment-url }}
+        run: |
+          set -euo pipefail
+          url="${CONFIGURED_URL:-}"
+          url="${url%/}"
+          if [ -z "$url" ]; then
+            printed="$(printf '%s\n%s\n%s\n' "$COMMAND_OUTPUT" "$COMMAND_STDERR" "$DEPLOYMENT_URL" | sed 's/\x1b\[[0-9;]*m//g' | grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' | head -n 1 || true)"
+            url="${printed%/}"
+          fi
+          if [ -z "$url" ]; then
+            echo "VITE_API_URL is empty and wrangler did not print a workers.dev URL."
+            exit 1
+          fi
+          echo "api_url=${url}" >> "$GITHUB_OUTPUT"
+          echo "API URL: ${url}"
+
+      - name: Build frontend
+        env:
+          VITE_API_URL: ${{ steps.api_url.outputs.api_url }}
+        run: npm run build
+
+      - name: Deploy Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name take-your-day --branch main
+
+      - name: Check API health
+        env:
+          API_URL: ${{ steps.api_url.outputs.api_url }}
+        run: |
+          set -euo pipefail
+          url="${API_URL%/}/api/health"
+          ok=0
+          for i in 1 2 3 4 5 6; do
+            if body="$(curl -sS --max-time 20 "$url")"; then
+              printf '%s\n' "$body"
+              if printf '%s' "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const b=JSON.parse(s);if(b.ok===true&&b.database==="neon")process.exit(0);process.exit(1)})'; then
+                ok=1
+                break
+              fi
+            fi
+            echo "Health check attempt ${i} did not report database neon. Retrying."
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "Post-deploy health check failed: expected database neon from ${url}."
+            exit 1
+          fi

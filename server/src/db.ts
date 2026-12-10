@@ -1,12 +1,10 @@
 // Neon connection helper for the Hono API.
-// Usage (once DATABASE_URL exists — see README.md):
-//   import { getDb } from './db'
 //   const db = getDb(c.env.DATABASE_URL)
-// In a Cloudflare Worker, use the Neon HTTP driver (@neondatabase/serverless)
-// — never a long-lived TCP pool. This file is imported lazily by the API
-// only when DATABASE_URL is set; the in-memory stub in server/src/index.ts
-// is used until then, so importing this file must not break a deploy
-// without a database.
+// Pass the Worker binding. Do not read process.env here.
+// Cloudflare Workers use the Neon HTTP driver (@neondatabase/serverless),
+// not a long-lived TCP pool. Importing this module does not open a
+// connection; getDb() connects only when the API calls it. With no
+// DATABASE_URL binding, server/src/index.ts keeps the in-memory stub.
 import { drizzle } from 'drizzle-orm/neon-http'
 import { neon } from '@neondatabase/serverless'
 import * as schema from './db/schema.ts'

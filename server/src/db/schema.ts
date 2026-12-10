@@ -1,13 +1,10 @@
 // Drizzle ORM schema for Take Your Day (Neon Postgres).
-// NOT connected to a real database in this checkout — there is no
-// DATABASE_URL. This schema is the contract for when one is supplied:
-// run `npm run db:push` (drizzle-kit) or apply
-// server/src/db/migrations/0001_init.sql in the Neon console.
-// One row per user in `user_state` holds the whole AppState JSON (the MVP
-// has no accounts); the `tasks`, `confidants` and `day_logs` tables mirror
-// the same data in queryable form for later features (reports, recurring
-// tasks). Keep both in sync when the Neon layer is wired up — see
-// server/src/db.ts.
+// Apply server/src/db/migrations/0001_init.sql with `npm run db:migrate`
+// (DATABASE_URL in the environment or in gitignored .env).
+// The API persists the whole AppState JSON in `user_state`, one row for
+// the fixed MVP user id. There is no auth yet. `tasks`, `confidants` and
+// `day_logs` are the queryable shape for later features; the API does not
+// write them yet.
 
 import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 

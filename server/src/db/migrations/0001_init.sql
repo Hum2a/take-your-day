@@ -1,7 +1,7 @@
 -- Take Your Day — initial schema (Neon Postgres).
--- Apply in the Neon SQL console, or via `npm run db:push` once DATABASE_URL is set.
+-- Apply with `npm run db:migrate` (DATABASE_URL in the environment or .env).
 -- Matches server/src/db/schema.ts. Single-user MVP: user_id is a fixed
--- placeholder until accounts exist (see README.md).
+-- placeholder until accounts exist (see README.md and AGENTS.md).
 
 CREATE TABLE IF NOT EXISTS user_state (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

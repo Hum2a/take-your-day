@@ -8,12 +8,16 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc -p server/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "dev:api": "wrangler dev -c wrangler.worker.toml",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "deploy:api": "node scripts/deploy-api.mjs",
+    "deploy:web": "node scripts/deploy-web.mjs",
+    "deploy": "node scripts/deploy-api.mjs && node scripts/deploy-web.mjs",
     "typecheck:server": "tsc -p server/tsconfig.json"
   },
   "dependencies": {
