@@ -31,7 +31,18 @@ Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
 ## What is deliberately NOT built yet
 
-Part-time jobs, seasons/events, Hideout, All-Out Attack screen, local-spots map, New Game+, accounts, second themes, battles/combat. The code is structured for them (see the plan's tiers), but they are not in v1. Login is still a later step. Single-user sync to Neon is wired when `DATABASE_URL` is set on the Worker.
+Accounts, second themes, battles/combat. Login is still a later step. Single-user sync to Neon is wired when `DATABASE_URL` is set on the Worker.
+
+## What the later tier adds (on top of v1)
+
+- **Part-time jobs (Today)** — add a job (title, workplace, yen per shift, stat it trains), then work a shift in a time slot. A shift is a normal task, so slots, weather and XP all work as usual — and completing it pays fake yen into your balance, shown on Today and Stats. Yen is a score for now; it buys nothing yet.
+- **Seasons & events (Calendar)** — each month shows its season with a flavour line (spring = new routines, autumn = focus weeks). Planned event days (a festival, a trip — good days, not deadlines) get an ✦ marker and a countdown.
+- **Confidant dimming (Confidants)** — a Confidant not seen for 14 days dims and shows "It's been a while — reach out?" No rank lost, no punishment. Cards also show when you last saw them.
+- **Compendium (Velvet Room)** — every routine you have ever made, with how many times you finished it. Summon one again and it comes back as a fresh open request.
+- **Hideout (new tab)** — the whole crew at a glance: who needs a reach-out, who is one task from ranking up, who was seen lately, and where to start. Read-only, no chat or social features.
+- **All-Out Attack (Today)** — clear all three slots in a day and you get a big end-of-day results screen with what you did, the XP earned and any yen. A celebration, not a mechanic, shown once per day.
+- **Local spots (Mementos + add-task form)** — gym, library, café, park, home (plus your own spots). Tag a task with a spot, then tap a spot chip to filter the board to things you can do there.
+- **New Game+ (Stats)** — start a new season, explicitly and only when you choose: +5 XP head start to every stat that needs it (never a loss, capped at 15 XP), season counter goes up, nothing is reset.
 
 ## Run it locally
 
@@ -58,7 +69,7 @@ DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 
 Without that line the API stays on the in-memory stub and health reports `database: "local-memory-stub"`.
 
-Apply the SQL migrations to a database you were given. The shared Neon database already has `0001_init.sql` applied. `0002_v1.sql` is in the repo and is safe to apply again (`IF NOT EXISTS`):
+Apply the SQL migrations to a database you were given. The shared Neon database already has `0001_init.sql` applied. `0002_v1.sql` and `0003_later.sql` are in the repo and are safe to apply again (`IF NOT EXISTS`):
 
 ```bash
 npm run db:migrate   # uses DATABASE_URL from the environment or gitignored .env
@@ -77,7 +88,7 @@ npm run db:migrate   # uses DATABASE_URL from the environment or gitignored .env
 | Piece | Status |
 |---|---|
 | Hono API (`server/src/index.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way, including the v1 fields. |
-| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql` then `0002_v1.sql`. |
+| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql`, then `0002_v1.sql`, then `0003_later.sql`. |
 | Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
 | Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
 | Cloudflare | Pages hosts `dist/` (`wrangler.toml`). The Worker serves the API (`wrangler.worker.toml`, `nodejs_compat`). Live URLs are TBD until the first Deploy workflow run. |
@@ -95,7 +106,7 @@ Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`
 
 | Name | Where |
 |---|---|
-| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. The database behind the GitHub secret already has `0001_init.sql` applied. Run `npm run db:migrate` to apply `0002_v1.sql` as well. |
+| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. The database behind the GitHub secret already has `0001_init.sql` applied. Run `npm run db:migrate` to apply `0002_v1.sql` and `0003_later.sql` as well. |
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret. Locally: `wrangler login`, or this token in the shell. Not in `.env.deploy`. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret. Locally: gitignored `.env.deploy` (copy from `.env.deploy.example`). |
 | `VITE_API_URL` | GitHub Actions **variable**, not a secret. Locally: the environment or `.env.deploy`. Public Worker origin, no path and no trailing slash. Leave it empty until the first Worker deploy prints a `https://….workers.dev` URL. |
@@ -161,9 +172,10 @@ take-your-day/
   server/
     src/index.ts              # Hono API (Neon when DATABASE_URL is bound, else stub)
     src/db.ts                 # getDb() — Neon HTTP driver
-    src/db/schema.ts          # Drizzle schema (MVP + v1 tables)
+    src/db/schema.ts          # Drizzle schema (MVP + v1 + later-tier tables)
     src/db/migrations/0001_init.sql
     src/db/migrations/0002_v1.sql
+    src/db/migrations/0003_later.sql  # later-tier fields/tables — apply after 0002
   scripts/                    # deploy-api, deploy-web, db-migrate
   .github/workflows/deploy.yml
   wrangler.toml               # Pages. No account_id.

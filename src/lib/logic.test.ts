@@ -3,17 +3,27 @@ import {
   applyConfidantPoints,
   applyConfidantPointsWithGates,
   arcanaStat,
+  buildCompendium,
   confidantAbilities,
   confidantPointsFor,
+  daysSinceLastSeen,
   floorsCleared,
   hasRainBonus,
+  isAllOutAttack,
+  isConfidantStale,
   isOutdoorBlocked,
+  jobShiftRewards,
+  newGamePlusXp,
   rankUpsFromXp,
   rolloverRecurring,
+  seasonForDate,
   statRank,
   targetIsComplete,
   taskXp,
+  tasksAtLocation,
+  upcomingEvents,
   weeklyRecurringCompletions,
+  withDefaultLocations,
   xpToNextRank,
 } from './logic'
 import type { Confidant, DayLog, Task } from './types'
@@ -247,5 +257,113 @@ describe('Calling Card targets', () => {
         { id: 'b', targetId: 't', title: 'Two', done: true },
       ]),
     ).toBe(true)
+  })
+})
+
+describe('later tier: seasons', () => {
+  it('maps months to calendar seasons', () => {
+    expect(seasonForDate('2026-03-20')).toBe('spring')
+    expect(seasonForDate('2026-07-01')).toBe('summer')
+    expect(seasonForDate('2026-10-15')).toBe('autumn')
+    expect(seasonForDate('2026-12-25')).toBe('winter')
+    expect(seasonForDate('2027-01-10')).toBe('winter')
+  })
+})
+
+describe('later tier: part-time jobs', () => {
+  it('pays yen and trains the job stats', () => {
+    const rewards = jobShiftRewards({ yenPerShift: 500, stats: ['proficiency', 'charm'] })
+    expect(rewards).toEqual({ xp: { proficiency: 1, charm: 1 }, yen: 500 })
+  })
+  it('pays nothing for a job with no stats', () => {
+    expect(jobShiftRewards({ yenPerShift: 0, stats: [] })).toEqual({ xp: {}, yen: 0 })
+  })
+})
+
+describe('later tier: Confidant dimming', () => {
+  it('counts whole days since last seen', () => {
+    expect(daysSinceLastSeen({ lastSeenDate: '2026-12-01' }, '2026-12-10')).toBe(9)
+    expect(daysSinceLastSeen({}, '2026-12-10')).toBeNull()
+  })
+  it('goes stale at 14 days, never for a brand-new Confidant', () => {
+    expect(isConfidantStale({ lastSeenDate: '2026-11-26' }, '2026-12-10')).toBe(true)
+    expect(isConfidantStale({ lastSeenDate: '2026-11-27' }, '2026-12-10')).toBe(false)
+    expect(isConfidantStale({}, '2026-12-10')).toBe(false)
+  })
+})
+
+describe('later tier: All-Out Attack', () => {
+  it('triggers only when all three slots are filled and completed', () => {
+    const log = { slots: { morning: 'a', afternoon: 'b', evening: 'c' }, completed: ['a', 'b', 'c'] }
+    expect(isAllOutAttack(log)).toBe(true)
+    expect(isAllOutAttack({ ...log, completed: ['a', 'b'] })).toBe(false)
+    expect(isAllOutAttack({ slots: { morning: 'a' }, completed: ['a'] })).toBe(false)
+    expect(isAllOutAttack({ slots: {}, completed: [] })).toBe(false)
+  })
+})
+
+describe('later tier: Compendium', () => {
+  it('groups routines by title + stats and counts completions from day logs', () => {
+    const tasks: Task[] = [
+      { id: 't1', title: 'Morning run', stats: ['guts'], difficulty: 'normal', done: false },
+      { id: 't2', title: 'morning run', stats: ['guts'], difficulty: 'normal', done: false },
+      { id: 't3', title: 'Read a book', stats: ['knowledge'], difficulty: 'normal', done: false },
+    ]
+    const days: Record<string, DayLog> = {
+      '2026-12-09': { date: '2026-12-09', slots: {}, completed: ['t1', 't2'] },
+      '2026-12-10': { date: '2026-12-10', slots: {}, completed: ['t1', 't3'] },
+    }
+    const entries = buildCompendium(tasks, days)
+    expect(entries).toHaveLength(2)
+    expect(entries[0].title).toBe('Morning run')
+    expect(entries[0].completions).toBe(3)
+    expect(entries[1].title).toBe('Read a book')
+    expect(entries[1].completions).toBe(1)
+  })
+  it('is empty with no tasks', () => {
+    expect(buildCompendium([], {})).toEqual([])
+  })
+})
+
+describe('later tier: local spots', () => {
+  const tasks: Task[] = [
+    { id: 't1', title: 'Run', stats: ['guts'], difficulty: 'normal', done: false, location: 'loc-gym' },
+    { id: 't2', title: 'Read', stats: ['knowledge'], difficulty: 'normal', done: false, location: 'loc-library' },
+    { id: 't3', title: 'Call mum', stats: ['kindness'], difficulty: 'normal', done: false },
+  ]
+  it('filters tasks by spot, and returns all with no spot', () => {
+    expect(tasksAtLocation(tasks, 'loc-gym').map((t) => t.id)).toEqual(['t1'])
+    expect(tasksAtLocation(tasks, null)).toHaveLength(3)
+    expect(tasksAtLocation(tasks, 'loc-park')).toEqual([])
+  })
+})
+
+describe('later tier: New Game+', () => {
+  it('adds the head start to every stat and caps it', () => {
+    const before = { knowledge: 0, guts: 9, charm: 14, kindness: 40, proficiency: 2 }
+    const { xp, bonus } = newGamePlusXp(before)
+    expect(bonus).toBe(5)
+    expect(xp).toEqual({ knowledge: 5, guts: 14, charm: 15, kindness: 40, proficiency: 7 })
+  })
+  it('never removes XP', () => {
+    const before = { knowledge: 30, guts: 30, charm: 30, kindness: 30, proficiency: 30 }
+    expect(newGamePlusXp(before).xp).toEqual(before)
+  })
+})
+
+describe('later tier: planned events', () => {
+  it('lists upcoming events nearest first and drops past ones', () => {
+    const events = [
+      { id: 'e1', title: 'Festival', date: '2026-12-20', createdAt: '' },
+      { id: 'e2', title: 'Trip', date: '2026-12-12', createdAt: '' },
+      { id: 'e3', title: 'Old', date: '2026-12-01', createdAt: '' },
+    ]
+    expect(upcomingEvents(events, '2026-12-10').map((e) => e.id)).toEqual(['e2', 'e1'])
+  })
+  it('fills in the default locations for old saves', () => {
+    expect(withDefaultLocations(undefined).map((l) => l.name)).toContain('Gym')
+    expect(withDefaultLocations([]).map((l) => l.name)).toContain('Library')
+    const custom = [{ id: 'x', name: 'Beach', icon: '🏖', blurb: '' }]
+    expect(withDefaultLocations(custom)).toEqual(custom)
   })
 })

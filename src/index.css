@@ -160,6 +160,40 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 .cal-deadline { color: var(--gold); font-size: 0.7rem; line-height: 1; text-shadow: 0 0 2px #000; }
 .cal-rain { color: #1f6fff; font-size: 0.7rem; line-height: 1; }
 
+/* Later tier: seasons, events, yen, spots, dimming, All-Out Attack */
+.season-banner {
+  background: var(--black); color: #fff; padding: 0.7rem 0.85rem; margin-bottom: 0.75rem;
+  border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--red);
+  display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: baseline; font-size: 0.95rem;
+}
+.yen-badge {
+  margin-left: auto; background: var(--gold); color: var(--ink); font-weight: bold;
+  padding: 0.2rem 0.55rem; transform: skewX(-10deg); white-space: nowrap;
+}
+.event-card {
+  background: var(--card); border: 2px solid var(--ink); border-left: 8px solid var(--red);
+  padding: 0.7rem; margin-bottom: 0.6rem;
+  display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: baseline;
+}
+.event-line { font-weight: bold; margin: 0.5rem 0; }
+.cal-event { color: var(--red); font-size: 0.7rem; line-height: 1; }
+.spot-row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.5rem; }
+.spot-chip {
+  background: var(--card); border: 2px solid var(--ink); padding: 0.3rem 0.6rem;
+  font-weight: bold; min-height: 44px;
+}
+.spot-chip.active { background: var(--black); color: #fff; }
+.spot-add { display: flex; gap: 0.4rem; margin-bottom: 0.75rem; }
+.spot-add input { flex: 1; }
+.spot-add select { width: auto; }
+.confidant-card.stale { opacity: 0.6; filter: grayscale(0.6); }
+.stale-note { font-size: 0.9rem; font-weight: bold; color: #7a2fd6; margin: 0.5rem 0 0; }
+.task-row.stale-row { border-left: 8px solid #7a2fd6; }
+.aoa-card { box-shadow: 6px 6px 0 var(--gold); }
+.aoa-title { font-size: 1.6rem; font-weight: bold; color: var(--red); letter-spacing: 0.06em; margin: 0.25rem 0; }
+.aoa-list { text-align: left; margin: 0.75rem 0; padding-left: 1.2rem; }
+.shift-slot-select { width: auto; flex: 0 0 auto; }
+
 /* Velvet Room */
 .velvet-card {
   background: var(--black); color: #fff; border: 2px solid var(--ink);
