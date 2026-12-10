@@ -1,0 +1,37 @@
+---
+description: Branch and PR habits for agents sharing this repo. No force-push, no rewriting main, no taking over another agent's files.
+alwaysApply: true
+---
+
+# Git workflow
+
+`main` on `Hum2a/take-your-day` is the source of truth. Several agents commit to this repo. Leave their work in place.
+
+- Branch from the latest `origin/main` (`git fetch origin main` first). Keep the PR small: one concern, the files that concern needs.
+- Do not force-push. Do not rebase or reset `main`. Do not rewrite published history. Updating your own feature branch is fine; rewriting `main` is not.
+- Do not commit `.env`, `.env.deploy`, or `.dev.vars`.
+- Do not merge or deploy unless the user asks.
+
+```bash
+# Do:
+git fetch origin main
+git checkout -b cursor/short-topic origin/main
+
+# Don't: rewrite main, on any remote.
+git push --force origin main
+```
+
+If you did not open a change, do not revert it to "clean up". Overlapping edits should merge, not replace the other file.
+
+## Files another agent may own
+
+An infra change may be in flight for migrations. Do not edit these unless the task you were given is that infra work:
+
+- `package.json` scripts
+- `scripts/db-migrate.mjs`
+- `.github/workflows/migrate.yml` (it is not on `main` today; do not create it as a side effect)
+- The migration instructions in `README.md` and `AGENTS.md` (the `npm run db:migrate` / `0001_init.sql` / `0002_v1.sql` paragraphs)
+
+Schema SQL still follows `.cursor/rules/api-and-data.mdc`: new numbered files only. Do not edit `0001_init.sql`, `0002_v1.sql`, or `0003_later.sql`.
+
+Before you finish, run `npm run typecheck` and `npm run test`. Say what you did not run.

@@ -1,0 +1,43 @@
+---
+description: Portrait PWA layout, touch targets, manifest, and service worker. Use for UI, CSS, and public shell files.
+globs: src/**/*.{tsx,css},public/**,index.html
+alwaysApply: false
+---
+
+# Mobile PWA
+
+The app is a phone column. Desktop is that column centred on a dark page. That is intentional.
+
+## Layout
+
+- `.phone` is `max-width: 430px`, centred, `min-height: 100dvh`.
+- `index.html` viewport includes `viewport-fit=cover`.
+- Padding uses `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`. The tab bar is `position: fixed`, `max-width: 430px`, with bottom safe-area padding. Do not pin a second bar over it.
+- `button`, text inputs, selects, and textareas use `min-height: 44px` in `src/index.css`. New buttons stay at least that tall. `.check-row input` and `.step-row input` are 24px checkboxes today; do not copy that size onto buttons.
+
+```css
+/* Do: stay inside the column and the tokens in :root */
+.phone { max-width: 430px; margin: 0 auto; }
+
+/* Don't: a 960px dashboard layout, or a breakpoint that turns the tab bar into a sidebar. */
+```
+
+There are seven tabs. New navigation has to fit that bar (`font-size: 0.68rem`). Prefer a control inside an existing tab over an eighth tab. Ask before adding a tab.
+
+## Manifest and service worker
+
+`public/manifest.webmanifest`: name "Take Your Day", `display: standalone`, `orientation: portrait`, `start_url: "/"`, `theme_color` and `background_color` `#0d0d0f`. Icons are the original starbursts in `public/icons/`. `server/src/pwa.test.ts` asserts the name, `standalone`, and `start_url`. Update that test if you change them on purpose.
+
+`public/sw.js` caches the app shell only (`CACHE` is `take-your-day-v1`). Registration is in `src/main.tsx` and only when `import.meta.env.PROD`.
+
+```js
+// Do: keep this early return. pwa.test.ts matches it.
+if (url.pathname.startsWith('/api/')) return
+
+// Don't: cache.put anything under /api/, and don't cache POST/PUT.
+// Don't register the service worker in `vite` dev.
+```
+
+The comment at the top of `sw.js` says "network-first for the API". The code does not intercept `/api/` at all. Keep the early return. User data stays in `localStorage`, not in the Cache Storage.
+
+`index.html` theme-color stays `#0d0d0f` so it matches the manifest.

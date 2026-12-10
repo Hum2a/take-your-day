@@ -1,0 +1,115 @@
+# Take Your Day — product summary
+
+> **TODO (Humza):** paste the full plan here. The README points at `../persona-habit-tracker-plan.md`. `src/lib/types.ts` points at `~/workspace/persona-habit-tracker-plan.md`. Neither file is in this repo. Until that plan is pasted, this page is only a summary of what `README.md` and the code already say. Do not treat it as the plan.
+
+Nothing below is a new feature. Sections marked **Inferred** are readings of the code that the README does not state as a product rule.
+
+## What it is
+
+A portrait-first mobile PWA. A Persona-inspired habit tracker: your real life, run like a Persona day. The UI is original (red/black, slanted panels, starbursts). No Atlus assets, audio, or ripped images.
+
+Tabs in the app: **Today**, **Mementos**, **Stats**, **Confidants**, **Calendar**, **Velvet**, **Hideout**.
+
+## Core loop
+
+A day has three slots: **Morning**, **Afternoon**, **Evening**. You add a task, put it in a slot (or leave it on the Mementos board), complete it, and stat XP moves. Missed days stay empty. There is no punishment.
+
+Data lives in `localStorage` (`take-your-day:v1`) and works offline. A JSON export button sits in the footer on every tab. When `VITE_API_URL` is set and `GET /api/health` returns ok, the same `AppState` JSON is also stored on the server. There are no accounts. The server row is one fixed user id, `00000000-0000-0000-0000-000000000001`.
+
+## Domain vocabulary
+
+Use these words. Do not rename them in UI copy or in types.
+
+| Term | Meaning in this app |
+|---|---|
+| Slot | `morning` / `afternoon` / `evening`. Three per day. |
+| Task / request | A thing to do. Mementos is the request board. The type is `Task`. |
+| Stat | One of Knowledge, Guts, Charm, Kindness, Proficiency. Keys: `knowledge`, `guts`, `charm`, `kindness`, `proficiency`. |
+| Rank (stat) | 1–5. 10 XP per rank. Rank 1 is the start (0 XP). |
+| Difficulty | `normal` is +1 XP per tagged stat. `hard` is +2. |
+| Confidant | A real person. Name, Arcana, colour, note. Rank 1–10. 3 bond points per rank. |
+| Arcana | Fool, Magician, Priestess, Empress, Emperor, Hierophant, Lovers, Chariot, Strength, Hermit, Fortune, Justice, Hanged Man, Death, Temperance, Devil, Tower, Star, Moon, Sun, Judgement, World. Free text is allowed on the type. |
+| Mementos | The task board, plus recurring tasks and floors. |
+| Calling Card / target | A big goal with a date, a reward stat, and steps. Clearing every step is a Palace clear. |
+| Deadline | A real date on the calendar (exam, launch, trip). Marker ◆. Not the same as a Calling Card. |
+| Weather | User-picked per day: sunny, cloudy, rainy. Default sunny. |
+| Free action | A quick task that does not consume a slot. |
+| Downtime | A book, film, or place. Finishing one gives +1 XP in its stat. |
+| Velvet Room | Tips, habit fusion, and the Compendium. |
+| Hideout | Read-only view of the crew. No chat. |
+| Yen | Fake score from part-time job shifts. It buys nothing. |
+| New Game+ | An explicit new season. Not a wipe. |
+
+## Numbers the code and README agree on
+
+From `src/lib/logic.ts` and the README. Change these only when the plan says so, and update `src/lib/logic.test.ts` in the same change.
+
+- Stat XP: normal +1, hard +2, per tagged stat. 10 XP per rank. Ranks 1–5.
+- Confidant bond: +1 for a normal tagged task, +2 for hard. 3 points to rank up. Cap rank 10.
+- Rain: outdoor tasks are blocked (the button says "Rained off"). Indoor tasks get +1 XP.
+- Arcana affinity: a task that trains the Confidant's Arcana stat earns +1 bond point.
+- Abilities, real perks: Rank 3 Training Partner (+1 XP on Arcana-stat tasks), Rank 6 Deep Bond (+1 bond point), Rank 9 Kindred (+1 Arcana-stat XP on any task with them).
+- Stat gates: a later Confidant rank can require a stat rank (example from the README: Rank 4 needs Charm 3). The card shows it from the start. Unmet gates hold points at the threshold. Points are not lost.
+- Rank-up copy: `STAT_UNLOCKS` in `src/lib/types.ts`. A Confidant rank-up asks for a short memory, stored on the card.
+- Calling Card clear: +3 XP in the reward stat, and a "STOLEN ♥" stamp.
+- Mementos depths: daily/weekly tasks repeat (`rolloverRecurring`). Every 5 recurring completions in a Monday-start week clears a floor for +2 Proficiency XP, once per floor per week.
+- Downtime finish: +1 XP.
+- Confidant dimming: 14 days since `lastSeenDate` (`STALE_AFTER_DAYS`). No rank loss. A Confidant with no last-seen date is not stale.
+- New Game+: +5 XP toward each stat, capped at 15 XP, and only by raising a stat (`newGamePlusXp` never subtracts). Season counter increments. Nothing else resets.
+- Job shift: a normal task in a slot, so weather and XP apply as for any task, plus that shift's yen on completion.
+
+### Arcana → stat
+
+The README names two pairs (Strength → Guts, Lovers → Charm) and leaves the rest as "…". The full map is `ARCANA_STATS` in `src/lib/logic.ts`:
+
+| Stat | Arcana |
+|---|---|
+| Knowledge | Magician, Priestess, Hermit, Moon |
+| Guts | Chariot, Strength, Hanged Man, Death |
+| Charm | Empress, Lovers, Devil, Star, Sun |
+| Kindness | Hierophant, Justice, Temperance, World |
+| Proficiency | Fool, Emperor, Fortune, Tower, Judgement |
+
+**Inferred:** an Arcana string that is not in that table maps to Proficiency (`arcanaStat`). The README does not say this.
+
+## Shipped scope
+
+### MVP (README "What the MVP does")
+
+Today slots, Mementos board, the five stats with a rank-up screen, Confidants, Calendar (dot if anything was completed, starburst if every slotted task was cleared), localStorage plus JSON export, optional server sync of the same state.
+
+### v1 (on top of the MVP)
+
+Weather and deadlines, Tomorrow planner (tonight, plan tomorrow's three slots from open requests), free actions, stat gates, the rank-up unlock copy, Confidant abilities and Arcana affinity, Calling Card targets, Mementos depths, Velvet Room (tips and fusing two open requests into one daily routine), Downtime.
+
+### Later tier (on main, on top of v1)
+
+Part-time jobs and a yen balance, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
+
+Season flavour, from `SEASON_INFO`: spring = new routines, summer = long days, autumn = focus weeks, winter = slow and steady. Northern-hemisphere calendar months in `seasonForDate`.
+
+## Explicitly not built
+
+From the README, not a guess:
+
+- Accounts and login. The fixed user id stays until auth is a requested change.
+- A second theme.
+- Battles or combat.
+- Spending yen. It is a score only.
+
+Hideout is read-only. The README says it has no chat and no social features.
+
+Normalized SQL tables (`tasks`, `confidants`, `day_logs`, `deadlines`, `targets`, `target_steps`, `downtime`, `jobs`, `events`, `locations`) exist for later. The API does not write them. State is the `user_state.state` JSON blob.
+
+## Out of scope unless Humza asks
+
+Do not add a new system because it would be "more Persona". That includes auth, combat, a shop, push notifications, a second theme, social or chat features, and switching persistence off the `AppState` JSON. Ask first.
+
+## Inferred — do not build on these as if they were the plan
+
+- **Sync timestamp.** On load, if the API is reachable, the remote `AppState` replaces local state when `remote.createdAt >= local.createdAt` (`src/App.tsx`). `createdAt` is set in `emptyState()` and is not updated when the user edits. Two copies with the same timestamp take the remote one, including when the remote body is older.
+- **All-Out Attack "once per day".** `aoaShownDates` is React state in `App`, not a field on `AppState`. A reload can show the screen again. `isAllOutAttack` needs three filled slots, all completed. An empty day does not count.
+- **Jobs and stats.** `Job.stats` is commented as 1–2 stats. `AddJobForm` submits one stat.
+- **Undo.** Completing a task and then undoing it removes the completion and does not remove XP. The README lists this as deliberate.
+- **Health version string.** `GET /api/health` still returns `version: "0.1.0-mvp"` after v1 and the later tier.
+- **Frontend "Synced".** `checkApi()` treats any successful `/api/health` as synced. It does not require `database: "neon"`. The Deploy workflow does require that.

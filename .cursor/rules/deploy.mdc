@@ -1,0 +1,27 @@
+---
+description: Production deploys for Take Your Day — manual workflow only, one Cloudflare account, no preview.
+globs: .github/workflows/**,wrangler.toml,wrangler.worker.toml,scripts/deploy-*.mjs
+alwaysApply: true
+---
+
+# Deploy
+
+Do not deploy unless the user explicitly asks. A push or merge to `main` must not deploy.
+
+Production is Cloudflare account `e6d408ebc85e159e6e22ee963641d342` only. Pass it as `CLOUDFLARE_ACCOUNT_ID`. Do not write `account_id` into `wrangler.toml` or `wrangler.worker.toml`. Do not deploy this project to any other account.
+
+The workflow is `.github/workflows/deploy.yml`. Trigger is `workflow_dispatch` only. Do not add `push` or `pull_request`. The Pages command is:
+
+```bash
+wrangler pages deploy dist --project-name take-your-day --branch main
+```
+
+That is the production branch. Do not add a preview deploy, a `--branch preview` script, or a second Pages project. Worker deploy is `wrangler deploy -c wrangler.worker.toml`. Worker name is `take-your-day-api` (`wrangler.worker.toml`). Pages project name is `take-your-day`.
+
+Local equivalents, only when a deploy was requested: `npm run deploy:api`, `npm run deploy:web`, `npm run deploy`. `deploy:web` requires `VITE_API_URL` in the environment or in gitignored `.env.deploy`. The shell wins over the file.
+
+After a deploy, `GET <origin>/api/health` must return `ok: true` and `database: "neon"`. The workflow curls that and fails otherwise. A body of `database: "local-memory-stub"` means the Worker secret is missing or the ping failed. Do not declare the deploy done on a stub response.
+
+Leave `VITE_API_URL` empty until the first Worker deploy prints a `https://….workers.dev` origin. Do not invent a live URL in the README, the workflow, or the toml files. Do not guess a custom domain.
+
+Minimum token permissions, from the README: Workers Scripts Edit, Cloudflare Pages Edit, Account read.

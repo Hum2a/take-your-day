@@ -2,6 +2,10 @@
 
 Persona-inspired habit tracker. React 19 + Vite PWA on Cloudflare Pages, Hono API on Cloudflare Workers, Neon Postgres via Drizzle. GitHub `main` is the source of truth. Do not invent credentials, account ids, or live URLs. Do not commit secrets. No Atlus assets.
 
+## Rules for agents
+
+Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agreement for this repo. Read them before changing product behaviour. [`docs/PRODUCT.md`](docs/PRODUCT.md) summarises the product as this tree describes it. The full plan file is not checked in.
+
 ## What is already wired
 
 - `GET /api/health`, `GET /api/state`, `PUT /api/state` keep the same JSON shape the frontend already uses.
