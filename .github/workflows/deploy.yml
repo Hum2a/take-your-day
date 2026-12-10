@@ -115,7 +115,7 @@ jobs:
           resp="$(curl -sS -X POST "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/take-your-day/domains" \
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -H "Content-Type: application/json" \
-            --data '{"domain":"take-your-day.humza.website"}')"
+            --data '{"name":"take-your-day.humza.website"}')"
           echo "API response: ${resp}"
           if echo "${resp}" | grep -q '"success": *true'; then
             echo "Custom domain attached."
