@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Take Your Day icon">
+  <!-- Original icon: a red starburst on black with a white TYD monogram. No Atlus art. -->
+  <rect width="512" height="512" fill="#0d0d0f"/>
+  <polygon points="256,28 296,150 424,112 348,216 472,256 348,296 424,400 296,362 256,484 216,362 88,400 164,296 40,256 164,216 88,112 216,150" fill="#e60012"/>
+  <polygon points="256,120 276,200 352,176 300,240 356,296 272,276 256,352 240,276 156,296 212,240 160,176 236,200" fill="#ffd400"/>
+  <text x="256" y="330" font-family="Arial Black, Arial, sans-serif" font-size="92" font-weight="900" font-style="italic" fill="#ffffff" text-anchor="middle">TYD</text>
+</svg>
