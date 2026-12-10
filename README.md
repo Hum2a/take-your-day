@@ -1,5 +1,8 @@
 # Take Your Day
 
+> **Live:** https://take-your-day.humza.website (custom domain — attached to the Pages project, DNS/certificate still activating as of 2026-12-10) · also at https://take-your-day.pages.dev · API: https://take-your-day-api.humzab.workers.dev (`/api/health` reports database `neon`)
+
+
 A Persona 5-*inspired* habit tracker — your real life, run like a Persona day.
 Three time slots a day, five social stats, Confidants with Arcana and ranks,
 and Mementos requests. All UI is original (red/black, slanted panels,
