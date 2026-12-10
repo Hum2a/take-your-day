@@ -1,7 +1,7 @@
 // Drizzle ORM schema for Take Your Day (Neon Postgres).
-// Apply server/src/db/migrations/*.sql in order with `npm run db:migrate`
-// (DATABASE_URL in the environment or in gitignored .env): 0001_init.sql
-// then 0002_v1.sql. The API persists the whole AppState JSON in
+// Apply server/src/db/migrations/*.sql in filename order with `npm run db:migrate`.
+// The runner records files in schema_migrations and skips ones already applied.
+// The API persists the whole AppState JSON in
 // `user_state`, one row for the fixed user id. There is no auth yet.
 // `tasks`, `confidants`, `day_logs`, and the v1 tables are the queryable
 // shape for later features; the API does not write them yet.

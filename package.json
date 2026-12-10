@@ -14,7 +14,7 @@
     "dev:api": "wrangler dev -c wrangler.worker.toml",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
-    "db:migrate": "node scripts/db-migrate.mjs",
+    "db:migrate": "node --experimental-strip-types scripts/db-migrate.ts",
     "deploy:api": "node scripts/deploy-api.mjs",
     "deploy:web": "node scripts/deploy-web.mjs",
     "deploy": "node scripts/deploy-api.mjs && node scripts/deploy-web.mjs",
