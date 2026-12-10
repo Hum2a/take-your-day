@@ -116,8 +116,8 @@ jobs:
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -H "Content-Type: application/json" \
             --data '{"domain":"take-your-day.humza.website"}')"
-          echo "${resp}" | grep -o '"success":[a-z]*' | head -1
-          if echo "${resp}" | grep -q '"success":true'; then
+          echo "API response: ${resp}"
+          if echo "${resp}" | grep -q '"success": *true'; then
             echo "Custom domain attached."
           else
             echo "Custom domain add did not report success (may already be attached) — continuing."
