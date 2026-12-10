@@ -16,11 +16,22 @@ Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 - **Calendar** — month view. Days with completed tasks get a dot; days where every slotted task was cleared get a starburst. Tap a day to see what you did. Missed days just stay empty — no punishment.
 - **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP.
 
+## What v1 adds (on top of the MVP)
+
+- **Weather + deadlines (Calendar)** — each day gets a weather tag (sunny / cloudy / rainy, user-picked, defaults sunny). Rainy days block outdoor tasks (the button says "Rained off" and explains why) and give indoor tasks +1 XP. Big deadlines appear on the calendar like Palace deadlines (◆ marker) with a countdown ("in 5 days").
+- **Tomorrow planner (Today)** — plan tomorrow's 3 slots tonight from open requests.
+- **Free actions (Today)** — quick tasks that never consume a time slot, listed separately.
+- **Stat gates (Confidants)** — a Confidant rank-up can require a stat rank first (e.g. Rank 4 needs Charm 3). The requirement is shown on the card from day one; if it is unmet, bond points are held at the threshold (never lost) and the app says so.
+- **Rank-up celebrations (Stats)** — hitting a new stat rank shows what that rank unlocks.
+- **Confidant abilities + Arcana affinity (Confidants)** — every Arcana maps to a stat (Strength → Guts, Lovers → Charm, …). Tasks training that stat earn a +1 affinity bond bonus. Real abilities unlock by rank: Rank 3 Training Partner (+1 XP on Arcana-stat tasks), Rank 6 Deep Bond (+1 bond point), Rank 9 Kindred (+1 Arcana-stat XP on any task with them). Rank-ups prompt for a short memory, saved on the card.
+- **Calling Card targets (Mementos)** — a big goal gets a target, a date, a reward stat and steps. Clearing every step gives a Palace-clear screen, +3 XP in the reward stat, and a "STOLEN ♥" stamp.
+- **Mementos depths (Mementos)** — recurring tasks (daily/weekly) repeat instead of staying done; they roll over automatically. Every 5 recurring completions in a week clears a floor for +2 Proficiency XP.
+- **Velvet Room (new tab)** — original Igor-style tips, and habit fusion: combine two open requests into one daily fused routine.
+- **Downtime (Stats)** — books, films and places, each tagged with the stat they train; finishing one gives +1 XP.
+
 ## What is deliberately NOT built yet
 
-Velvet Room, Calling Card targets, weather, part-time jobs, reminders,
-accounts, sync, second themes. The code is structured for them (see the plan's
-tiers), but they are not in this MVP.
+Part-time jobs, seasons/events, Hideout, All-Out Attack screen, local-spots map, New Game+, accounts, sync, second themes, battles/combat. The code is structured for them (see the plan's tiers), but they are not in v1.
 
 ## Run it locally
 
@@ -50,14 +61,14 @@ The stack is the user's normal one: **Hono API + Neon Postgres (Drizzle ORM) on 
 | Piece | Status |
 |---|---|
 | Hono API (`server/src/index.ts`) | Written. `GET /api/health`, `GET /api/state`, `PUT /api/state`. Stores state **in memory only** and reports `database: "local-memory-stub"` in health. Swap the store for Drizzle (see below) — routes and JSON shapes stay the same. |
-| Drizzle schema (`server/src/db/schema.ts`) | Written: `user_state`, `tasks`, `confidants`, `day_logs`. SQL mirror in `server/src/db/migrations/0001_init.sql`. |
+| Drizzle schema (`server/src/db/schema.ts`) | Written: `user_state`, `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`. SQL mirrors in `server/src/db/migrations/0001_init.sql` and `0002_v1.sql` (apply 0002 after 0001). |
 | Neon connection (`server/src/db.ts`) | Written (`getDb`, Neon HTTP driver). Only used when `DATABASE_URL` is set. |
 | Cloudflare (`wrangler.toml`, `wrangler.worker.toml`) | Groundwork only. Pages hosts `dist/`; the Worker serves the API. **Never deployed — Cloudflare is not connected here.** |
 | Frontend sync (`src/lib/store.ts`) | If `VITE_API_URL` is set and the API answers `/api/health`, state is pushed on change; if the API is unreachable the app keeps working locally and shows **"Local mode — not synced"** in the header. With no `VITE_API_URL` it shows "Local mode". |
 
 ### What Humza / another agent must supply to go live
 
-1. **Neon database** — create a project at Neon, copy its connection string. Put it in `.env` as `DATABASE_URL` (see `.env.example` — placeholders only, never commit `.env`). Apply `server/src/db/migrations/0001_init.sql` in the Neon SQL console, or run `npm run db:push`.
+1. **Neon database** — create a project at Neon, copy its connection string. Put it in `.env` as `DATABASE_URL` (see `.env.example` — placeholders only, never commit `.env`). Apply `server/src/db/migrations/0001_init.sql` and then `0002_v1.sql` in the Neon SQL console, or run `npm run db:push`.
 2. **Wire the API to Neon** — in `server/src/index.ts`, replace the in-memory `memoryState` with `getDb(c.env.DATABASE_URL)` calls against the `user_state` table (single row per user; the MVP has no accounts, so use a fixed user id). Keep the same routes and the same `AppState` JSON shape. `GET /api/health` should then report `database: "neon"`.
 3. **Cloudflare** — connect the Cloudflare account (`wrangler login`), set the Worker secret (`wrangler secret put DATABASE_URL -c wrangler.worker.toml`), deploy the Worker, then deploy the frontend to Cloudflare Pages with `VITE_API_URL` set to the Worker URL.
 4. **GitHub repo** — create `Hum2a/take-your-day` (public) and push this directory. The GitHub connector in this environment cannot create repos (403 — same permission gap as the Dependabot merges), so use the browser route as was done for `postmark-valley`.
@@ -77,19 +88,20 @@ take-your-day/
     sw.js                     # offline app-shell service worker
     icons/                    # original starburst icons (svg, 192, 512)
   src/
-    App.tsx                   # all five screens + rank-up overlays
+    App.tsx                   # all screens (Today, Mementos, Stats, Confidants, Calendar, Velvet) + overlays
     index.css                 # portrait theme (430px column, red/black)
     main.tsx                  # React root + SW registration (prod only)
     lib/
-      types.ts                # data model (Task, Confidant, DayLog, AppState)
-      logic.ts                # XP/rank + Confidant-points maths (pure)
-      logic.test.ts           # Vitest tests for that maths
+      types.ts                # data model (Task, Confidant, DayLog, Target, Deadline, Downtime, AppState)
+      logic.ts                # XP/rank + Confidant-points + weather/gates/abilities/recurring maths (pure)
+      logic.test.ts           # Vitest tests for that maths (30 tests)
       store.ts                # localStorage + optional API sync
   server/
     src/index.ts              # Hono API (in-memory stub until Neon is wired)
     src/db.ts                 # Neon/Drizzle connection helper
-    src/db/schema.ts          # Drizzle schema
+    src/db/schema.ts          # Drizzle schema (MVP + v1 tables)
     src/db/migrations/0001_init.sql
+    src/db/migrations/0002_v1.sql   # v1 fields/tables — apply after 0001
   wrangler.toml               # Cloudflare Pages groundwork (not deployed)
   wrangler.worker.toml        # Cloudflare Worker groundwork (not deployed)
   drizzle.config.ts           # needs DATABASE_URL to run
