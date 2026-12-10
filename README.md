@@ -69,11 +69,7 @@ DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 
 Without that line the API stays on the in-memory stub and health reports `database: "local-memory-stub"`.
 
-Apply the SQL migrations to a database you were given. The shared Neon database already has `0001_init.sql` applied. `0002_v1.sql` and `0003_later.sql` are in the repo and are safe to apply again (`IF NOT EXISTS`):
-
-```bash
-npm run db:migrate   # uses DATABASE_URL from the environment or gitignored .env
-```
+Database changes are SQL files applied by `npm run db:migrate`. See **Migrations** below.
 
 ## Phone / PWA — portrait first
 
@@ -98,6 +94,22 @@ Auth is not built. The fixed user id is a placeholder until accounts exist.
 
 CORS allows `https://take-your-day.pages.dev`, its subdomains, and localhost. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins, such as a custom domain. Do not guess that domain in the toml.
 
+## Migrations
+
+SQL files live in `server/src/db/migrations/`. Name the next file with the next number and a short description, for example `0004_short_name.sql`. The runner applies `*.sql` in filename order. Don't edit a file after it has been applied.
+
+`npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) if needed. Each new file runs in one transaction with the insert that records it. A file already recorded is skipped. The log says `applied <file>` or `skipped <file>`. The connection string is not printed.
+
+`0001_init.sql` is already on the live database. It uses `CREATE TABLE IF NOT EXISTS`, so the first tracked run applies it again, records it, then continues with `0002_v1.sql` and `0003_later.sql`. Those files only add columns and tables with `IF NOT EXISTS`, so they are safe on a database that already has `0001`.
+
+From GitHub: Actions → **Migrate** → **Run workflow**. That uses the `DATABASE_URL` repository secret. The workflow is dispatch-only, and a second run waits instead of overlapping.
+
+Locally, with `DATABASE_URL` in the environment or in gitignored `.env`:
+
+```bash
+npm run db:migrate
+```
+
 ## Deploy
 
 Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`. `account_id` is not in those files; Wrangler receives `CLOUDFLARE_ACCOUNT_ID` from the environment.
@@ -106,7 +118,7 @@ Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`
 
 | Name | Where |
 |---|---|
-| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. The database behind the GitHub secret already has `0001_init.sql` applied. Run `npm run db:migrate` to apply `0002_v1.sql` and `0003_later.sql` as well. |
+| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. Also used by the Migrate workflow and by `npm run db:migrate`. |
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret. Locally: `wrangler login`, or this token in the shell. Not in `.env.deploy`. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret. Locally: gitignored `.env.deploy` (copy from `.env.deploy.example`). |
 | `VITE_API_URL` | GitHub Actions **variable**, not a secret. Locally: the environment or `.env.deploy`. Public Worker origin, no path and no trailing slash. Leave it empty until the first Worker deploy prints a `https://….workers.dev` URL. |
@@ -178,6 +190,7 @@ take-your-day/
     src/db/migrations/0003_later.sql  # later-tier fields/tables — apply after 0002
   scripts/                    # deploy-api, deploy-web, db-migrate
   .github/workflows/deploy.yml
+  .github/workflows/migrate.yml
   wrangler.toml               # Pages. No account_id.
   wrangler.worker.toml        # Worker. No account_id, no DATABASE_URL.
   drizzle.config.ts           # needs DATABASE_URL to run
