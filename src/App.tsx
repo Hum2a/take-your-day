@@ -9,7 +9,7 @@
 // Hono API (see server/) is an optional sync target, never a requirement.
 // See README.md and ~/workspace/persona-habit-tracker-plan.md.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   applyConfidantPointsWithGates,
   arcanaStat,
@@ -77,8 +77,28 @@ import {
   type Weather,
 } from './lib/types'
 import './index.css'
+import {
+  AwakeningShell,
+  CallingCard,
+  ComicWipe,
+  FilterBlade,
+  Finisher,
+  FusionStamp,
+  GiantWord,
+  RankUpBurst,
+} from './components/persona/Persona'
 
 type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet' | 'hideout'
+
+const TAB_WORDS: Record<Tab, string> = {
+  today: 'TODAY',
+  mementos: 'MEMENTOS',
+  stats: 'STATS',
+  confidants: 'CONFIDANTS',
+  calendar: 'CALENDAR',
+  velvet: 'VELVET',
+  hideout: 'HIDEOUT',
+}
 
 const ARCANAS = [
   'Fool', 'Magician', 'Priestess', 'Empress', 'Emperor', 'Hierophant', 'Lovers',
@@ -133,6 +153,34 @@ export default function App() {
     }
   })
   const [tab, setTab] = useState<Tab>('today')
+  // Comic-panel-wipe tab transition (comic-panel-wipe specimen): the
+  // rendered tab only swaps while the panels cover the screen.
+  const [displayTab, setDisplayTab] = useState<Tab>('today')
+  const [wipe, setWipe] = useState<{ label: string; phase: 'enter' | 'exit' } | null>(null)
+  const wipeTimers = useRef<number[]>([])
+
+  useEffect(() => {
+    const timers = wipeTimers.current
+    return () => timers.forEach((t) => window.clearTimeout(t))
+  }, [])
+
+  function requestTab(next: Tab) {
+    if (next === tab || wipe) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setTab(next)
+      setDisplayTab(next)
+      return
+    }
+    setWipe({ label: `${TAB_WORDS[next]}!`, phase: 'enter' })
+    wipeTimers.current.push(
+      window.setTimeout(() => {
+        setTab(next)
+        setDisplayTab(next)
+      }, 450),
+      window.setTimeout(() => setWipe((w) => (w ? { ...w, phase: 'exit' } : w)), 560),
+      window.setTimeout(() => setWipe(null), 1120),
+    )
+  }
   const [sync, setSync] = useState<SyncStatus>('local')
   const [rankUps, setRankUps] = useState<{ key: StatKey; rank: number }[]>([])
   const [confidantRankUp, setConfidantRankUp] = useState<Confidant | null>(null)
@@ -506,6 +554,12 @@ export default function App() {
           {sync === 'synced' ? 'Synced' : sync === 'offline' ? 'Local mode — not synced' : 'Local mode'}
         </span>
       </header>
+      <div className="microtype-rail" aria-hidden="true">
+        <span>
+          Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★
+          Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★
+        </span>
+      </div>
 
       {sync === 'offline' && (
         <p className="notice">
@@ -515,7 +569,8 @@ export default function App() {
       )}
 
       <main>
-        {tab === 'today' && (
+        <GiantWord key={displayTab} word={TAB_WORDS[displayTab]} />
+        {displayTab === 'today' && (
           <TodayTab
             state={state}
             tasks={todaysTasks}
@@ -533,7 +588,7 @@ export default function App() {
             onScheduleShift={scheduleShift}
           />
         )}
-        {tab === 'mementos' && (
+        {displayTab === 'mementos' && (
           <MementosTab
             state={state}
             weeklyRecurring={weeklyRecurring}
@@ -546,7 +601,7 @@ export default function App() {
             onAddLocation={addLocation}
           />
         )}
-        {tab === 'stats' && (
+        {displayTab === 'stats' && (
           <StatsTab
             state={state}
             onAddDowntime={addDowntime}
@@ -554,8 +609,8 @@ export default function App() {
             onNewSeason={startNewSeason}
           />
         )}
-        {tab === 'confidants' && <ConfidantsTab state={state} today={today} onAdd={addConfidant} />}
-        {tab === 'calendar' && (
+        {displayTab === 'confidants' && <ConfidantsTab state={state} today={today} onAdd={addConfidant} />}
+        {displayTab === 'calendar' && (
           <CalendarTab
             state={state}
             selectedDay={selectedDay}
@@ -565,8 +620,8 @@ export default function App() {
             onAddEvent={addEvent}
           />
         )}
-        {tab === 'velvet' && <VelvetTab state={state} onFuse={addTask} onSummon={summonRoutine} />}
-        {tab === 'hideout' && <HideoutTab state={state} today={today} />}
+        {displayTab === 'velvet' && <VelvetTab state={state} onFuse={addTask} onSummon={summonRoutine} />}
+        {displayTab === 'hideout' && <HideoutTab state={state} today={today} />}
       </main>
 
       <footer className="app-footer">
@@ -575,7 +630,12 @@ export default function App() {
 
       <nav className="tab-bar" aria-label="Sections">
         {tabs.map((t) => (
-          <button key={t.key} className={tab === t.key ? 'active' : ''} onClick={() => setTab(t.key)}>
+          <button
+            key={t.key}
+            className={tab === t.key ? 'active' : ''}
+            onClick={() => requestTab(t.key)}
+            aria-current={tab === t.key ? 'page' : undefined}
+          >
             {t.label}
           </button>
         ))}
@@ -584,6 +644,7 @@ export default function App() {
       {rankUps.length > 0 && (
         <div className="overlay" role="dialog" aria-label="Rank up">
           <div className="rankup-card">
+            <RankUpBurst />
             <div className="starburst" aria-hidden="true">★</div>
             {rankUps.map((u) => {
               const stat = STATS.find((s) => s.key === u.key)!
@@ -655,17 +716,16 @@ export default function App() {
 
       {clearedTarget && (
         <div className="overlay" role="dialog" aria-label="Target cleared">
-          <div className="rankup-card">
-            <div className="starburst" aria-hidden="true">★</div>
+          <CallingCard eyebrow="Calling Card" message="Target cleared!">
             <p>
-              <strong>{clearedTarget.title}</strong> — target cleared!
+              <strong>{clearedTarget.title}</strong> — the Palace falls.
             </p>
             <p className="rankup-sub">
-              The Palace falls. You earned +{TARGET_CLEAR_XP} {statLabel(clearedTarget.rewardStat)} XP, and the
-              Calling Card is stamped. Take your heart — and your day.
+              You earned +{TARGET_CLEAR_XP} {statLabel(clearedTarget.rewardStat)} XP, and the Calling Card is
+              stamped. Take your heart — and your day.
             </p>
             <button className="btn-primary" onClick={() => setClearedTarget(null)}>Take it!</button>
-          </div>
+          </CallingCard>
         </div>
       )}
 
@@ -685,32 +745,32 @@ export default function App() {
       )}
 
       {allOutAttack && (
-        <div className="overlay" role="dialog" aria-label="All-Out Attack">
-          <div className="rankup-card aoa-card">
-            <div className="starburst" aria-hidden="true">★</div>
-            <p className="aoa-title">ALL-OUT ATTACK!</p>
-            <p>
-              All three slots cleared. The day is yours — every single part of it.
-            </p>
-            <ul className="aoa-list">
-              {allOutAttack.tasks.map((t) => (
-                <li key={t.id}>{t.title}</li>
-              ))}
-            </ul>
-            <p className="rankup-sub">
-              {Object.entries(allOutAttack.gains)
-                .map(([k, v]) => `+${v} ${statLabel(k as StatKey)}`)
-                .join(' · ') || 'No XP this time — the win is the day itself.'}
-              {allOutAttack.yen > 0 ? ` · +¥${allOutAttack.yen}` : ''}
-            </p>
-            <button className="btn-primary" onClick={() => setAllOutAttack(null)}>Take your day!</button>
-          </div>
-        </div>
+        <Finisher word="All-Out Attack!" subline="All three slots cleared" label="All-Out Attack">
+          <p className="aoa-title">ALL-OUT ATTACK!</p>
+          <p>
+            All three slots cleared. The day is yours — every single part of it.
+          </p>
+          <ul className="aoa-list">
+            {allOutAttack.tasks.map((t) => (
+              <li key={t.id}>{t.title}</li>
+            ))}
+          </ul>
+          <p className="rankup-sub">
+            {Object.entries(allOutAttack.gains)
+              .map(([k, v]) => `+${v} ${statLabel(k as StatKey)}`)
+              .join(' · ') || 'No XP this time — the win is the day itself.'}
+            {allOutAttack.yen > 0 ? ` · +¥${allOutAttack.yen}` : ''}
+          </p>
+          <button className="btn-primary" onClick={() => setAllOutAttack(null)}>Take your day!</button>
+        </Finisher>
       )}
+
+      {wipe && <ComicWipe label={wipe.label} phase={wipe.phase} />}
 
       {newSeason !== null && (
         <div className="overlay" role="dialog" aria-label="New season">
-          <div className="rankup-card">
+          <AwakeningShell />
+          <div className="awakening-card">
             <div className="starburst" aria-hidden="true">✦</div>
             <p>
               <strong>Season {newSeason} begins!</strong>
@@ -977,6 +1037,7 @@ function MementosTab(props: {
   const weather = (state.days[todayISO()] ?? { weather: 'sunny' }).weather ?? 'sunny'
   return (
     <section>
+      <FilterBlade key={spotFilter ?? 'all'} />
       <h2>Mementos — requests</h2>
       <p className="hint">Every task is a request. Finish it, earn the XP, and the request is cleared.</p>
 
@@ -1360,10 +1421,10 @@ function StatsTab(props: {
         const toNext = xpToNextRank(xp)
         const pct = Math.min(100, ((xp % XP_PER_RANK) / XP_PER_RANK) * 100)
         return (
-          <div key={s.key} className="stat-card">
+          <div key={s.key} className="stat-card" data-rank={rank}>
             <div className="stat-head">
               <strong>{s.label}</strong>
-              <span className="rank-badge">Rank {rank}</span>
+              <span key={rank} className={`rank-badge ${rank >= 5 ? 'max' : ''}`}>Rank {rank}</span>
             </div>
             <p className="stat-blurb">{s.blurb}</p>
             <div className="xp-bar" aria-label={`${s.label} ${xp} XP`}>
@@ -1516,6 +1577,7 @@ function ConfidantsTab(props: {
               key={c.id}
               className={`confidant-card ${stale ? 'stale' : ''}`}
               style={{ borderTopColor: c.colour }}
+              data-arcana={c.arcana}
             >
               <div className="confidant-head">
                 <strong>{c.name}</strong>
@@ -1690,7 +1752,7 @@ function CalendarTab(props: {
       </div>
       <div className="cal-head">
         <button className="btn-ghost" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
-        <strong>{monthName}</strong>
+        <strong key={monthName} className="cal-month">{monthName}</strong>
         <button className="btn-ghost" onClick={() => shift(1)} aria-label="Next month">›</button>
       </div>
       <div className="cal-grid" role="grid">
@@ -1748,7 +1810,7 @@ function CalendarTab(props: {
       {upcoming.map((d) => {
         const n = daysUntil(todayISO(), d.date)
         return (
-          <div key={d.id} className="deadline-card">
+          <div key={d.id} className={`deadline-card ${n <= 3 ? 'deadline-urgent' : ''}`}>
             <strong>{d.title}</strong>
             <span className="target-date">{n === 0 ? 'Today!' : `in ${n} day${n === 1 ? '' : 's'}`}</span>
             <span className="task-meta">{dayLabel(d.date)}{d.note ? ` — ${d.note}` : ''}</span>
@@ -1865,7 +1927,7 @@ function VelvetTab(props: {
   }
 
   return (
-    <section>
+    <section className="velvet-theme">
       <h2>The Velvet Room</h2>
       <div className="velvet-card">
         <p className="velvet-quote">“{tip}”</p>
@@ -1911,7 +1973,10 @@ function VelvetTab(props: {
       </form>
       {fused.length > 0 && (
         <>
-          <h3>Fused routines</h3>
+          <div className="fused-head">
+            <h3>Fused routines</h3>
+            <FusionStamp key={fused.length}>FUSED!</FusionStamp>
+          </div>
           {fused.map((t) => (
             <p key={t.id} className="task-meta">✦ {t.title} — daily, {t.stats.map(statLabel).join(' + ')}</p>
           ))}
