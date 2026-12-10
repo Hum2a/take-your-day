@@ -16,12 +16,22 @@ Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 - **Calendar** — month view. Days with completed tasks get a dot; days where every slotted task was cleared get a starburst. Tap a day to see what you did. Missed days just stay empty — no punishment.
 - **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP. When `VITE_API_URL` points at a reachable API, the same state is also stored server-side.
 
+## What v1 adds (on top of the MVP)
+
+- **Weather + deadlines (Calendar)** — each day gets a weather tag (sunny / cloudy / rainy, user-picked, defaults sunny). Rainy days block outdoor tasks (the button says "Rained off" and explains why) and give indoor tasks +1 XP. Big deadlines appear on the calendar like Palace deadlines (◆ marker) with a countdown ("in 5 days").
+- **Tomorrow planner (Today)** — plan tomorrow's 3 slots tonight from open requests.
+- **Free actions (Today)** — quick tasks that never consume a time slot, listed separately.
+- **Stat gates (Confidants)** — a Confidant rank-up can require a stat rank first (e.g. Rank 4 needs Charm 3). The requirement is shown on the card from day one; if it is unmet, bond points are held at the threshold (never lost) and the app says so.
+- **Rank-up celebrations (Stats)** — hitting a new stat rank shows what that rank unlocks.
+- **Confidant abilities + Arcana affinity (Confidants)** — every Arcana maps to a stat (Strength → Guts, Lovers → Charm, …). Tasks training that stat earn a +1 affinity bond bonus. Real abilities unlock by rank: Rank 3 Training Partner (+1 XP on Arcana-stat tasks), Rank 6 Deep Bond (+1 bond point), Rank 9 Kindred (+1 Arcana-stat XP on any task with them). Rank-ups prompt for a short memory, saved on the card.
+- **Calling Card targets (Mementos)** — a big goal gets a target, a date, a reward stat and steps. Clearing every step gives a Palace-clear screen, +3 XP in the reward stat, and a "STOLEN ♥" stamp.
+- **Mementos depths (Mementos)** — recurring tasks (daily/weekly) repeat instead of staying done; they roll over automatically. Every 5 recurring completions in a week clears a floor for +2 Proficiency XP.
+- **Velvet Room (new tab)** — original Igor-style tips, and habit fusion: combine two open requests into one daily fused routine.
+- **Downtime (Stats)** — books, films and places, each tagged with the stat they train; finishing one gives +1 XP.
+
 ## What is deliberately NOT built yet
 
-Velvet Room, Calling Card targets, weather, part-time jobs, reminders,
-accounts, second themes. The code is structured for them (see the plan's
-tiers), but they are not in this MVP. Sync to Neon is wired for a single
-fixed user id; login is still a later step.
+Part-time jobs, seasons/events, Hideout, All-Out Attack screen, local-spots map, New Game+, accounts, second themes, battles/combat. The code is structured for them (see the plan's tiers), but they are not in v1. Login is still a later step. Single-user sync to Neon is wired when `DATABASE_URL` is set on the Worker.
 
 ## Run it locally
 
@@ -48,7 +58,7 @@ DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 
 Without that line the API stays on the in-memory stub and health reports `database: "local-memory-stub"`.
 
-Apply the SQL migration to a database you were given (the shared Neon database already has `0001_init.sql` applied):
+Apply the SQL migrations to a database you were given. The shared Neon database already has `0001_init.sql` applied. `0002_v1.sql` is in the repo and is safe to apply again (`IF NOT EXISTS`):
 
 ```bash
 npm run db:migrate   # uses DATABASE_URL from the environment or gitignored .env
@@ -66,11 +76,11 @@ npm run db:migrate   # uses DATABASE_URL from the environment or gitignored .env
 
 | Piece | Status |
 |---|---|
-| Hono API (`server/src/index.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way. |
-| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs` are in the schema for later; the API does not write them yet. SQL: `server/src/db/migrations/0001_init.sql`. |
+| Hono API (`server/src/index.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way, including the v1 fields. |
+| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql` then `0002_v1.sql`. |
 | Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
 | Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
-| Cloudflare | Pages hosts `dist/` (`wrangler.toml`). The Worker serves the API (`wrangler.worker.toml`, `nodejs_compat`). Nothing in this repo is deployed until the workflow or the local deploy scripts are run. Live URLs are TBD until that first deploy. |
+| Cloudflare | Pages hosts `dist/` (`wrangler.toml`). The Worker serves the API (`wrangler.worker.toml`, `nodejs_compat`). Live URLs are TBD until the first Deploy workflow run. |
 | Frontend sync (`src/lib/store.ts`) | `VITE_API_URL` plus `/api/health`, as described above. |
 
 Auth is not built. The fixed user id is a placeholder until accounts exist.
@@ -85,7 +95,7 @@ Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`
 
 | Name | Where |
 |---|---|
-| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. The database behind the GitHub secret already has migration `0001_init.sql` applied. |
+| `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. The database behind the GitHub secret already has `0001_init.sql` applied. Run `npm run db:migrate` to apply `0002_v1.sql` as well. |
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret. Locally: `wrangler login`, or this token in the shell. Not in `.env.deploy`. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret. Locally: gitignored `.env.deploy` (copy from `.env.deploy.example`). |
 | `VITE_API_URL` | GitHub Actions **variable**, not a secret. Locally: the environment or `.env.deploy`. Public Worker origin, no path and no trailing slash. Leave it empty until the first Worker deploy prints a `https://….workers.dev` URL. |
@@ -94,7 +104,7 @@ Minimum Cloudflare API token permissions: **Workers Scripts Edit**, **Cloudflare
 
 ### First deploy (GitHub)
 
-The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. It does not run on push to `main`: feature work is landing on `main` at the same time, and a push trigger would publish that work as soon as it is pushed.
+The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. A push to `main`, including this merge, does not deploy.
 
 1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `DATABASE_URL` are set on `Hum2a/take-your-day`. Do not recreate them with a guessed value.
 2. Leave the `VITE_API_URL` variable unset.
@@ -134,19 +144,31 @@ npm run deploy        # API, then web
 
 ```
 take-your-day/
-  index.html
-  public/                     # manifest, sw.js, original icons
-  src/                        # React app. Sync: src/lib/store.ts
+  index.html                  # viewport, manifest, theme-color, PWA meta
+  public/
+    manifest.webmanifest      # PWA manifest (portrait, standalone)
+    sw.js                     # offline app-shell service worker (does not cache /api/)
+    icons/                    # original starburst icons (svg, 192, 512)
+  src/
+    App.tsx                   # all screens (Today, Mementos, Stats, Confidants, Calendar, Velvet) + overlays
+    index.css                 # portrait theme (430px column, red/black)
+    main.tsx                  # React root + SW registration (prod only)
+    lib/
+      types.ts                # data model (Task, Confidant, DayLog, Target, Deadline, Downtime, AppState)
+      logic.ts                # XP/rank + Confidant-points + weather/gates/abilities/recurring maths (pure)
+      logic.test.ts           # Vitest tests for that maths
+      store.ts                # localStorage + optional API sync
   server/
     src/index.ts              # Hono API (Neon when DATABASE_URL is bound, else stub)
     src/db.ts                 # getDb() — Neon HTTP driver
-    src/db/schema.ts
+    src/db/schema.ts          # Drizzle schema (MVP + v1 tables)
     src/db/migrations/0001_init.sql
+    src/db/migrations/0002_v1.sql
   scripts/                    # deploy-api, deploy-web, db-migrate
   .github/workflows/deploy.yml
-  wrangler.toml               # Pages
+  wrangler.toml               # Pages. No account_id.
   wrangler.worker.toml        # Worker. No account_id, no DATABASE_URL.
-  drizzle.config.ts
+  drizzle.config.ts           # needs DATABASE_URL to run
   .env.example
   .env.deploy.example
   AGENTS.md                   # deploy handoff for the next agent
@@ -157,7 +179,7 @@ take-your-day/
 - The Windows/desktop layout is the phone column centred on a dark background — intentional, not a bug.
 - Undoing a completed task removes the completion but does not claw back XP (deliberate — see the comment in `App.tsx`).
 - Without a `DATABASE_URL` binding, server-side state is in memory and dies with the isolate. localStorage still works. With the binding, the row in `user_state` is the server copy. There is still one fixed user and no auth.
-- The normalized `tasks`, `confidants`, and `day_logs` tables are not filled by the API yet.
+- The normalized tables (`tasks`, `confidants`, `day_logs`, and the v1 tables) are not filled by the API yet. v1 data rides inside the `user_state` JSON.
 - API routes are unit-tested with a mocked database. There is no browser e2e and no test that talks to a real Neon host.
 - Not installed or played on a real phone in this environment.
 - Live Cloudflare URLs are not known until the first Deploy workflow run.

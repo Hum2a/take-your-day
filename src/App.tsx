@@ -1,37 +1,65 @@
-// Take Your Day — MVP.
+// Take Your Day — v1.
 // Persona 5-inspired habit tracker: 3 time slots a day, 5 social stats,
-// Confidants, Mementos tasks, calendar. All UI is original — no Atlus assets.
-// State lives in localStorage; the Hono API (see server/) is an optional
-// sync target, never a requirement. See README.md for the full picture.
+// Confidants with Arcana affinity + abilities + stat gates, Mementos tasks
+// (incl. recurring depths), Calling Card targets, Velvet Room, Downtime,
+// weather + deadlines on the calendar, Tomorrow planner, free actions.
+// All UI is original — no Atlus assets. State lives in localStorage; the
+// Hono API (see server/) is an optional sync target, never a requirement.
+// See README.md and ~/workspace/persona-habit-tracker-plan.md.
 
 import { useEffect, useMemo, useState } from 'react'
 import {
-  applyConfidantPoints,
+  applyConfidantPointsWithGates,
+  arcanaStat,
+  confidantAbilities,
   confidantPointsFor,
+  FLOOR_BONUS_XP,
+  floorsCleared,
+  gateForRank,
+  hasRainBonus,
+  isOutdoorBlocked,
   rankUpsFromXp,
+  rolloverRecurring,
   statRank,
+  TARGET_CLEAR_XP,
+  targetIsComplete,
   taskXp,
+  weeklyRecurringCompletions,
   xpToNextRank,
   XP_PER_RANK,
 } from './lib/logic'
 import { checkApi, exportJSON, loadLocal, pullFromApi, pushToApi, saveLocal, type SyncStatus } from './lib/store'
 import {
+  addDaysISO,
+  daysUntil,
   emptyState,
   SLOTS,
   STATS,
+  STAT_UNLOCKS,
   todayISO,
   uid,
+  WEATHERS,
+  weekStartISO,
   type AppState,
   type Confidant,
   type DayLog,
+  type Deadline,
   type Difficulty,
+  type DowntimeItem,
+  type DowntimeKind,
+  type Recurrence,
   type Slot,
+  type StatGate,
   type StatKey,
+  type Target,
+  type TargetStep,
   type Task,
+  type TaskSetting,
+  type Weather,
 } from './lib/types'
 import './index.css'
 
-type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar'
+type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet'
 
 const ARCANAS = [
   'Fool', 'Magician', 'Priestess', 'Empress', 'Emperor', 'Hierophant', 'Lovers',
@@ -41,17 +69,51 @@ const ARCANAS = [
 
 const CONFIDANT_COLOURS = ['#e60012', '#ff7a00', '#ffd400', '#1fae5f', '#1f6fff', '#7a2fd6', '#ff4fa3', '#00b8c4']
 
+const VELVET_TIPS = [
+  'A habit is a Persona you summon every day. Summon it on purpose.',
+  'The bonds you forge will carry you further than any single task.',
+  'Even a small request, finished, is a victory worth marking.',
+  'The Velvet Room is quiet because the work is yours. That is the point.',
+  'Fuse two routines and you do not lose either — you gain a third.',
+  'A day has three slots. A life has many days. Choose well, and forgive the rest.',
+  'A Confidant ignored is not a Confidant lost. It is only a letter unsent.',
+]
+
 function dayLabel(iso: string): string {
   const d = new Date(`${iso}T12:00:00`)
   return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
+function statLabel(key: StatKey): string {
+  return STATS.find((s) => s.key === key)?.label ?? key
+}
+
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadLocal())
+  const [state, setState] = useState<AppState>(() => {
+    // Load local state, then roll recurring tasks forward so yesterday's
+    // daily chores are open again. Old saves without the v1 fields get
+    // them from emptyState() via loadLocal's merge.
+    const loaded = loadLocal()
+    const today = todayISO()
+    return {
+      ...loaded,
+      tasks: rolloverRecurring(loaded.tasks, today, weekStartISO(today)),
+      deadlines: loaded.deadlines ?? [],
+      targets: loaded.targets ?? [],
+      targetSteps: loaded.targetSteps ?? [],
+      downtime: loaded.downtime ?? [],
+      mementosFloors: loaded.mementosFloors ?? 0,
+      floorPaid: loaded.floorPaid ?? {},
+    }
+  })
   const [tab, setTab] = useState<Tab>('today')
   const [sync, setSync] = useState<SyncStatus>('local')
   const [rankUps, setRankUps] = useState<{ key: StatKey; rank: number }[]>([])
-  const [confidantRankUp, setConfidantRankUp] = useState<string | null>(null)
+  const [confidantRankUp, setConfidantRankUp] = useState<Confidant | null>(null)
+  const [memoryText, setMemoryText] = useState('')
+  const [gateBlocked, setGateBlocked] = useState<{ name: string; gate: StatGate } | null>(null)
+  const [clearedTarget, setClearedTarget] = useState<Target | null>(null)
+  const [floorCleared, setFloorCleared] = useState<number | null>(null)
   const [selectedDay, setSelectedDay] = useState<string>(todayISO())
 
   // Persist locally on every change; best-effort push to the API.
@@ -75,25 +137,43 @@ export default function App() {
   }, [])
 
   const today = todayISO()
+  const tomorrow = addDaysISO(today, 1)
+  const weekStart = weekStartISO(today)
   const todaysTasks = state.tasks.filter((t) => !t.done || t.doneDate === today)
   const todaysLog = state.days[today] ?? { date: today, slots: {}, completed: [] }
+  const weather = todaysLog.weather ?? 'sunny'
+  const tomorrowLog = state.days[tomorrow] ?? { date: tomorrow, slots: {}, completed: [] }
+  const weeklyRecurring = weeklyRecurringCompletions(state.days, state.tasks, weekStart)
+  const floorsThisWeek = floorsCleared(weeklyRecurring)
 
-  function completeTask(task: Task) {
-    if (task.done) return
-    const gains = taskXp(task)
+  function applyXpGains(gains: Partial<Record<StatKey, number>>) {
     const ups = rankUpsFromXp(state.xp, gains)
     const nextXp = { ...state.xp }
     for (const [k, v] of Object.entries(gains)) nextXp[k as StatKey] += v ?? 0
+    return { nextXp, ups }
+  }
+
+  function completeTask(task: Task) {
+    if (task.done) return
+    if (isOutdoorBlocked(task, weather)) return // UI also disables the button.
+    const confidant = state.confidants.find((c) => c.id === task.confidantId)
+    const gains = taskXp(task, { weather, confidant })
+    const { nextXp, ups } = applyXpGains(gains)
 
     let nextConfidants = state.confidants
-    let rankedConfidant: string | null = null
-    const points = confidantPointsFor(task)
-    if (task.confidantId && points > 0) {
+    let rankedConfidant: Confidant | null = null
+    let blocked: { name: string; gate: StatGate } | null = null
+    const points = confidantPointsFor(task, confidant)
+    if (confidant && points > 0) {
+      const statRanks = Object.fromEntries(
+        STATS.map((s) => [s.key, statRank(nextXp[s.key])]),
+      ) as Record<StatKey, number>
       nextConfidants = state.confidants.map((c) => {
-        if (c.id !== task.confidantId) return c
-        const { confidant, rankedUp } = applyConfidantPoints(c, points)
-        if (rankedUp) rankedConfidant = confidant.name
-        return confidant
+        if (c.id !== confidant.id) return c
+        const res = applyConfidantPointsWithGates(c, points, statRanks)
+        if (res.rankedUp) rankedConfidant = res.confidant
+        if (res.blockedByGate) blocked = { name: c.name, gate: res.blockedByGate }
+        return { ...res.confidant, lastSeenDate: today }
       })
     }
 
@@ -101,18 +181,55 @@ export default function App() {
       ...todaysLog,
       completed: [...new Set([...todaysLog.completed, task.id])],
     }
+    const nextDays = { ...state.days, [today]: log }
+
+    // Mementos depths: every 5 recurring completions in a week clears a
+    // floor and grants +2 Proficiency XP, once per floor.
+    let finalXp = nextXp
+    let finalFloors = state.mementosFloors
+    let finalFloorPaid = state.floorPaid
+    let floorJustCleared: number | null = null
+    if (task.recurring && task.recurring !== 'none') {
+      const cleared = floorsCleared(weeklyRecurringCompletions(nextDays, state.tasks, weekStart))
+      const paid = state.floorPaid[weekStart] ?? 0
+      if (cleared > paid) {
+        const bonus = (cleared - paid) * FLOOR_BONUS_XP
+        finalXp = { ...nextXp, proficiency: nextXp.proficiency + bonus }
+        finalFloors = state.mementosFloors + (cleared - paid)
+        finalFloorPaid = { ...state.floorPaid, [weekStart]: cleared }
+        floorJustCleared = cleared
+      }
+    }
+
     setState((s) => ({
       ...s,
       tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, done: true, doneDate: today } : t)),
-      xp: nextXp,
+      xp: finalXp,
       confidants: nextConfidants,
-      days: { ...s.days, [today]: log },
+      days: nextDays,
+      mementosFloors: finalFloors,
+      floorPaid: finalFloorPaid,
     }))
     if (ups.length > 0) setRankUps(ups)
-    if (rankedConfidant) setConfidantRankUp(rankedConfidant)
+    if (rankedConfidant) {
+      setConfidantRankUp(rankedConfidant)
+      setMemoryText('')
+    }
+    if (blocked) setGateBlocked(blocked)
+    if (floorJustCleared !== null) setFloorCleared(floorJustCleared)
   }
 
-  function addTask(input: { title: string; stats: StatKey[]; confidantId?: string; difficulty: Difficulty; slot?: Slot }) {
+  function addTask(input: {
+    title: string
+    stats: StatKey[]
+    confidantId?: string
+    difficulty: Difficulty
+    slot?: Slot
+    freeAction?: boolean
+    setting?: TaskSetting
+    recurring?: Recurrence
+    fusedFrom?: string[]
+  }) {
     const task: Task = { id: uid(), done: false, date: today, ...input }
     setState((s) => {
       const days = { ...s.days }
@@ -124,9 +241,92 @@ export default function App() {
     })
   }
 
-  function addConfidant(input: { name: string; arcana: string; colour: string; note: string }) {
-    const c: Confidant = { id: uid(), rank: 1, points: 0, ...input }
+  function addConfidant(input: { name: string; arcana: string; colour: string; note: string; gates?: StatGate[] }) {
+    const c: Confidant = { id: uid(), rank: 1, points: 0, memories: [], gates: input.gates ?? [], ...input }
     setState((s) => ({ ...s, confidants: [...s.confidants, c] }))
+  }
+
+  function saveMemory(confidantId: string, text: string) {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    setState((s) => ({
+      ...s,
+      confidants: s.confidants.map((c) =>
+        c.id === confidantId ? { ...c, memories: [...(c.memories ?? []), trimmed] } : c,
+      ),
+    }))
+  }
+
+  function setWeather(date: string, w: Weather) {
+    setState((s) => {
+      const log = s.days[date] ?? { date, slots: {}, completed: [] }
+      return { ...s, days: { ...s.days, [date]: { ...log, weather: w } } }
+    })
+  }
+
+  function addDeadline(input: { title: string; date: string; note?: string }) {
+    const d: Deadline = { id: uid(), ...input }
+    setState((s) => ({ ...s, deadlines: [...s.deadlines, d].sort((a, b) => a.date.localeCompare(b.date)) }))
+  }
+
+  function planTomorrow(slot: Slot, taskId: string) {
+    setState((s) => {
+      const log = s.days[tomorrow] ?? { date: tomorrow, slots: {}, completed: [] }
+      const slots = { ...log.slots }
+      if (taskId) slots[slot] = taskId
+      else delete slots[slot]
+      return { ...s, days: { ...s.days, [tomorrow]: { ...log, slots } } }
+    })
+  }
+
+  function addTarget(input: { title: string; date: string; rewardStat: StatKey; steps: string[] }) {
+    const target: Target = {
+      id: uid(),
+      title: input.title,
+      date: input.date,
+      rewardStat: input.rewardStat,
+      status: 'active',
+      createdAt: new Date().toISOString(),
+    }
+    const steps: TargetStep[] = input.steps.map((title) => ({ id: uid(), targetId: target.id, title, done: false }))
+    setState((s) => ({ ...s, targets: [...s.targets, target], targetSteps: [...s.targetSteps, ...steps] }))
+  }
+
+  function toggleTargetStep(step: TargetStep) {
+    const nextSteps = state.targetSteps.map((s) =>
+      s.id === step.id ? { ...s, done: !s.done, doneDate: !s.done ? today : undefined } : s,
+    )
+    const target = state.targets.find((t) => t.id === step.targetId)
+    const targetSteps = nextSteps.filter((s) => s.targetId === step.targetId)
+    let nextTargets = state.targets
+    let cleared: Target | null = null
+    let nextXp = state.xp
+    if (target && target.status === 'active' && targetIsComplete(targetSteps)) {
+      nextTargets = state.targets.map((t) =>
+        t.id === target.id ? { ...t, status: 'cleared', clearedDate: today } : t,
+      )
+      nextXp = { ...state.xp, [target.rewardStat]: state.xp[target.rewardStat] + TARGET_CLEAR_XP }
+      cleared = { ...target, status: 'cleared', clearedDate: today }
+    }
+    setState((s) => ({ ...s, targetSteps: nextSteps, targets: nextTargets, xp: nextXp }))
+    if (cleared) setClearedTarget(cleared)
+  }
+
+  function addDowntime(input: { title: string; kind: DowntimeKind; stat: StatKey }) {
+    const item: DowntimeItem = { id: uid(), done: false, ...input }
+    setState((s) => ({ ...s, downtime: [...s.downtime, item] }))
+  }
+
+  function completeDowntime(item: DowntimeItem) {
+    if (item.done) return
+    const gains: Partial<Record<StatKey, number>> = { [item.stat]: 1 }
+    const { nextXp, ups } = applyXpGains(gains)
+    setState((s) => ({
+      ...s,
+      xp: nextXp,
+      downtime: s.downtime.map((d) => (d.id === item.id ? { ...d, done: true, doneDate: today } : d)),
+    }))
+    if (ups.length > 0) setRankUps(ups)
   }
 
   function uncompleteTask(task: Task) {
@@ -164,6 +364,7 @@ export default function App() {
     { key: 'stats', label: 'Stats' },
     { key: 'confidants', label: 'Confidants' },
     { key: 'calendar', label: 'Calendar' },
+    { key: 'velvet', label: 'Velvet' },
   ]
 
   return (
@@ -192,18 +393,43 @@ export default function App() {
             state={state}
             tasks={todaysTasks}
             log={todaysLog}
+            tomorrowLog={tomorrowLog}
+            tomorrow={tomorrow}
+            weather={weather}
             cleared={clearedToday}
             onComplete={completeTask}
             onUndo={uncompleteTask}
             onAdd={addTask}
+            onWeather={(w) => setWeather(today, w)}
+            onPlanTomorrow={planTomorrow}
           />
         )}
         {tab === 'mementos' && (
-          <MementosTab state={state} onComplete={completeTask} onUndo={uncompleteTask} onAdd={addTask} />
+          <MementosTab
+            state={state}
+            weeklyRecurring={weeklyRecurring}
+            floorsThisWeek={floorsThisWeek}
+            onComplete={completeTask}
+            onUndo={uncompleteTask}
+            onAdd={addTask}
+            onAddTarget={addTarget}
+            onToggleStep={toggleTargetStep}
+          />
         )}
-        {tab === 'stats' && <StatsTab state={state} />}
+        {tab === 'stats' && (
+          <StatsTab state={state} onAddDowntime={addDowntime} onCompleteDowntime={completeDowntime} />
+        )}
         {tab === 'confidants' && <ConfidantsTab state={state} onAdd={addConfidant} />}
-        {tab === 'calendar' && <CalendarTab state={state} selectedDay={selectedDay} onSelect={setSelectedDay} />}
+        {tab === 'calendar' && (
+          <CalendarTab
+            state={state}
+            selectedDay={selectedDay}
+            onSelect={setSelectedDay}
+            onWeather={setWeather}
+            onAddDeadline={addDeadline}
+          />
+        )}
+        {tab === 'velvet' && <VelvetTab state={state} onFuse={addTask} />}
       </main>
 
       <footer className="app-footer">
@@ -225,9 +451,12 @@ export default function App() {
             {rankUps.map((u) => {
               const stat = STATS.find((s) => s.key === u.key)!
               return (
-                <p key={u.key}>
-                  <strong>{stat.label}</strong> has increased to <strong>Rank {u.rank}</strong>!
-                </p>
+                <div key={u.key}>
+                  <p>
+                    <strong>{stat.label}</strong> has increased to <strong>Rank {u.rank}</strong>!
+                  </p>
+                  <p className="rankup-sub">{STAT_UNLOCKS[u.key][u.rank]}</p>
+                </div>
               )
             })}
             <p className="rankup-sub">The bonds you forge make you stronger. Keep going.</p>
@@ -241,13 +470,103 @@ export default function App() {
           <div className="rankup-card">
             <div className="starburst" aria-hidden="true">♥</div>
             <p>
-              Your bond with <strong>{confidantRankUp}</strong> has grown stronger!
+              Your bond with <strong>{confidantRankUp.name}</strong> has grown to{' '}
+              <strong>Rank {confidantRankUp.rank}</strong>!
             </p>
-            <p className="rankup-sub">Rank up! Spend time with them again to go even further.</p>
-            <button className="btn-primary" onClick={() => setConfidantRankUp(null)}>Nice</button>
+            <p className="rankup-sub">
+              They tell you something new. Write it down so you remember it — a line, a joke, a promise.
+            </p>
+            <label className="memory-label">
+              A memory with {confidantRankUp.name}
+              <input
+                value={memoryText}
+                onChange={(e) => setMemoryText(e.target.value)}
+                placeholder="e.g. She told me about the café she wants to open"
+              />
+            </label>
+            <button
+              className="btn-primary btn-block"
+              onClick={() => {
+                saveMemory(confidantRankUp.id, memoryText)
+                setConfidantRankUp(null)
+                setMemoryText('')
+              }}
+            >
+              {memoryText.trim() ? 'Save memory' : 'Skip for now'}
+            </button>
           </div>
         </div>
       )}
+
+      {gateBlocked && (
+        <div className="overlay" role="dialog" aria-label="Rank up blocked">
+          <div className="rankup-card">
+            <div className="starburst" aria-hidden="true">✦</div>
+            <p>
+              <strong>{gateBlocked.name}</strong> is ready to rank up — but first, your{' '}
+              <strong>{statLabel(gateBlocked.gate.stat)}</strong> needs to reach{' '}
+              <strong>Rank {gateBlocked.gate.statRank}</strong>.
+            </p>
+            <p className="rankup-sub">
+              Their bond points are held at the threshold, not lost. Train {statLabel(gateBlocked.gate.stat)} and
+              come back — they will rank up the moment you do.
+            </p>
+            <button className="btn-primary" onClick={() => setGateBlocked(null)}>Got it</button>
+          </div>
+        </div>
+      )}
+
+      {clearedTarget && (
+        <div className="overlay" role="dialog" aria-label="Target cleared">
+          <div className="rankup-card">
+            <div className="starburst" aria-hidden="true">★</div>
+            <p>
+              <strong>{clearedTarget.title}</strong> — target cleared!
+            </p>
+            <p className="rankup-sub">
+              The Palace falls. You earned +{TARGET_CLEAR_XP} {statLabel(clearedTarget.rewardStat)} XP, and the
+              Calling Card is stamped. Take your heart — and your day.
+            </p>
+            <button className="btn-primary" onClick={() => setClearedTarget(null)}>Take it!</button>
+          </div>
+        </div>
+      )}
+
+      {floorCleared !== null && (
+        <div className="overlay" role="dialog" aria-label="Mementos floor cleared">
+          <div className="rankup-card">
+            <div className="starburst" aria-hidden="true">✦</div>
+            <p>
+              <strong>Mementos floor {floorCleared} cleared!</strong>
+            </p>
+            <p className="rankup-sub">
+              Five recurring requests done this week. The depths give way — +{FLOOR_BONUS_XP} Proficiency XP.
+            </p>
+            <button className="btn-primary" onClick={() => setFloorCleared(null)}>Keep going</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ---------------- Shared bits ---------------- */
+
+function WeatherPicker(props: { weather: Weather; onPick: (w: Weather) => void }) {
+  const { weather, onPick } = props
+  return (
+    <div className="weather-row" role="group" aria-label="Today's weather">
+      {WEATHERS.map((w) => (
+        <button
+          key={w.key}
+          className={`weather-btn ${weather === w.key ? 'active' : ''}`}
+          onClick={() => onPick(w.key)}
+          title={w.blurb}
+        >
+          {w.icon} {w.label}
+        </button>
+      ))}
+      <span className="weather-blurb">{WEATHERS.find((w) => w.key === weather)?.blurb}</span>
     </div>
   )
 }
@@ -258,18 +577,35 @@ function TodayTab(props: {
   state: AppState
   tasks: Task[]
   log: DayLog
+  tomorrowLog: DayLog
+  tomorrow: string
+  weather: Weather
   cleared: number
   onComplete: (t: Task) => void
   onUndo: (t: Task) => void
-  onAdd: (i: { title: string; stats: StatKey[]; confidantId?: string; difficulty: Difficulty; slot?: Slot }) => void
+  onAdd: (i: {
+    title: string
+    stats: StatKey[]
+    confidantId?: string
+    difficulty: Difficulty
+    slot?: Slot
+    freeAction?: boolean
+    setting?: TaskSetting
+    recurring?: Recurrence
+  }) => void
+  onWeather: (w: Weather) => void
+  onPlanTomorrow: (slot: Slot, taskId: string) => void
 }) {
-  const { state, tasks, log, cleared, onComplete, onUndo, onAdd } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow } = props
+  const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
+  const openTasks = state.tasks.filter((t) => !t.done)
   return (
     <section>
       <h2>Today&apos;s plan</h2>
+      <WeatherPicker weather={weather} onPick={onWeather} />
       <p className="hint">
         One activity per slot. {cleared} of 3 slots cleared
-        {cleared === 3 ? ' — all-out attack! Every slot done.' : '.'}
+        {cleared === 3 ? ' — all slots done.' : '.'}
       </p>
       {SLOTS.map((slot) => {
         const taskId = log.slots[slot.key]
@@ -278,20 +614,52 @@ function TodayTab(props: {
           <div key={slot.key} className="slot-card">
             <div className="slot-label">{slot.label}</div>
             {task ? (
-              <TaskRow task={task} state={state} onComplete={onComplete} onUndo={onUndo} />
+              <TaskRow task={task} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} />
             ) : (
               <p className="slot-empty">Nothing planned yet — add a task below and pick this slot.</p>
             )}
           </div>
         )
       })}
+
+      <h3>Free actions</h3>
+      <p className="hint">Quick things that don&apos;t use a time slot — a call, a 10-minute tidy.</p>
+      {freeTasks.length === 0 && <p className="hint">No free actions for today.</p>}
+      {freeTasks.map((t) => (
+        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} />
+      ))}
+
       <h3>Unslotted tasks for today</h3>
-      {tasks.filter((t) => !t.slot).length === 0 && <p className="hint">No unslotted tasks.</p>}
+      {tasks.filter((t) => !t.slot && !t.freeAction).length === 0 && <p className="hint">No unslotted tasks.</p>}
       {tasks
-        .filter((t) => !t.slot)
+        .filter((t) => !t.slot && !t.freeAction)
         .map((t) => (
-          <TaskRow key={t.id} task={t} state={state} onComplete={onComplete} onUndo={onUndo} />
+          <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} />
         ))}
+
+      <h3>Plan tomorrow — {dayLabel(tomorrow)}</h3>
+      <p className="hint">Decide tonight, so tomorrow starts decided. Pick an open request for each slot.</p>
+      {SLOTS.map((slot) => {
+        const taskId = tomorrowLog.slots[slot.key]
+        const task = state.tasks.find((t) => t.id === taskId)
+        return (
+          <div key={slot.key} className="slot-card tomorrow-slot">
+            <div className="slot-label">{slot.label}</div>
+            <select
+              value={taskId ?? ''}
+              onChange={(e) => onPlanTomorrow(slot.key, e.target.value)}
+              aria-label={`Tomorrow ${slot.label}`}
+            >
+              <option value="">Nothing planned</option>
+              {openTasks.map((t) => (
+                <option key={t.id} value={t.id}>{t.title}</option>
+              ))}
+            </select>
+            {task && <p className="slot-planned">Planned: {task.title}</p>}
+          </div>
+        )
+      })}
+
       <AddTaskForm state={state} onAdd={onAdd} />
     </section>
   )
@@ -301,26 +669,98 @@ function TodayTab(props: {
 
 function MementosTab(props: {
   state: AppState
+  weeklyRecurring: number
+  floorsThisWeek: number
   onComplete: (t: Task) => void
   onUndo: (t: Task) => void
-  onAdd: (i: { title: string; stats: StatKey[]; confidantId?: string; difficulty: Difficulty; slot?: Slot }) => void
+  onAdd: (i: {
+    title: string
+    stats: StatKey[]
+    confidantId?: string
+    difficulty: Difficulty
+    slot?: Slot
+    freeAction?: boolean
+    setting?: TaskSetting
+    recurring?: Recurrence
+  }) => void
+  onAddTarget: (i: { title: string; date: string; rewardStat: StatKey; steps: string[] }) => void
+  onToggleStep: (s: TargetStep) => void
 }) {
-  const { state, onComplete, onUndo, onAdd } = props
+  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep } = props
   const open = state.tasks.filter((t) => !t.done)
   const done = state.tasks.filter((t) => t.done)
+  const recurring = open.filter((t) => t.recurring && t.recurring !== 'none')
+  const oneOff = open.filter((t) => !t.recurring || t.recurring === 'none')
+  const weather = (state.days[todayISO()] ?? { weather: 'sunny' }).weather ?? 'sunny'
   return (
     <section>
       <h2>Mementos — requests</h2>
       <p className="hint">Every task is a request. Finish it, earn the XP, and the request is cleared.</p>
-      {open.length === 0 && <p className="hint">No open requests. Add one below.</p>}
-      {open.map((t) => (
-        <TaskRow key={t.id} task={t} state={state} onComplete={onComplete} onUndo={onUndo} />
+
+      <div className="depth-card">
+        <strong>Mementos depths — floor {floorsThisWeek}</strong>
+        <p className="hint">
+          Recurring chores live down here and never stay done. {weeklyRecurring} done this week —{' '}
+          {5 - (weeklyRecurring % 5)} more to clear the next floor (+{FLOOR_BONUS_XP} Proficiency XP).
+        </p>
+        <div className="xp-bar">
+          <div className="xp-fill" style={{ width: `${((weeklyRecurring % 5) / 5) * 100}%` }} />
+        </div>
+      </div>
+
+      <h3>Calling Card targets</h3>
+      {state.targets.length === 0 && (
+        <p className="hint">No targets yet. A big, scary goal gets a Calling Card — set the date, break it into steps.</p>
+      )}
+      {state.targets.map((target) => {
+        const steps = state.targetSteps.filter((s) => s.targetId === target.id)
+        const doneCount = steps.filter((s) => s.done).length
+        return (
+          <div key={target.id} className={`target-card ${target.status === 'cleared' ? 'cleared' : ''}`}>
+            <div className="target-head">
+              <strong>{target.title}</strong>
+              {target.status === 'cleared' ? (
+                <span className="target-stamp">STOLEN ♥</span>
+              ) : (
+                <span className="target-date">
+                  {daysUntil(todayISO(), target.date) === 0
+                    ? 'Today!'
+                    : daysUntil(todayISO(), target.date) > 0
+                      ? `${daysUntil(todayISO(), target.date)} days left`
+                      : `${-daysUntil(todayISO(), target.date)} days over`}
+                </span>
+              )}
+            </div>
+            <p className="task-meta">
+              Reward: +{TARGET_CLEAR_XP} {statLabel(target.rewardStat)} XP · {doneCount}/{steps.length} steps
+            </p>
+            {steps.map((s) => (
+              <label key={s.id} className="step-row">
+                <input type="checkbox" checked={s.done} onChange={() => onToggleStep(s)} />
+                <span className={s.done ? 'step-done' : ''}>{s.title}</span>
+              </label>
+            ))}
+          </div>
+        )
+      })}
+      <AddTargetForm onAdd={onAddTarget} />
+
+      <h3>Recurring — the depths</h3>
+      {recurring.length === 0 && <p className="hint">No recurring requests. Mark a task daily or weekly when you add it.</p>}
+      {recurring.map((t) => (
+        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} />
+      ))}
+
+      <h3>One-off requests</h3>
+      {oneOff.length === 0 && <p className="hint">No open one-off requests.</p>}
+      {oneOff.map((t) => (
+        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} />
       ))}
       {done.length > 0 && (
         <>
           <h3>Cleared</h3>
           {done.map((t) => (
-            <TaskRow key={t.id} task={t} state={state} onComplete={onComplete} onUndo={onUndo} />
+            <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} />
           ))}
         </>
       )}
@@ -329,25 +769,92 @@ function MementosTab(props: {
   )
 }
 
-function TaskRow(props: { task: Task; state: AppState; onComplete: (t: Task) => void; onUndo: (t: Task) => void }) {
-  const { task, state, onComplete, onUndo } = props
+function AddTargetForm(props: { onAdd: (i: { title: string; date: string; rewardStat: StatKey; steps: string[] }) => void }) {
+  const { onAdd } = props
+  const [title, setTitle] = useState('')
+  const [date, setDate] = useState(todayISO())
+  const [rewardStat, setRewardStat] = useState<StatKey>('proficiency')
+  const [stepsText, setStepsText] = useState('')
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault()
+    const steps = stepsText.split('\n').map((s) => s.trim()).filter(Boolean)
+    if (!title.trim() || steps.length === 0) return
+    onAdd({ title: title.trim(), date, rewardStat, steps })
+    setTitle('')
+    setStepsText('')
+  }
+
+  return (
+    <form className="form-card calling-card-form" onSubmit={submit}>
+      <h3>Send a Calling Card</h3>
+      <label>
+        Target — the big goal
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Finish the portfolio" required />
+      </label>
+      <div className="form-row">
+        <label>
+          Steal its heart by
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+        </label>
+        <label>
+          Reward stat
+          <select value={rewardStat} onChange={(e) => setRewardStat(e.target.value as StatKey)}>
+            {STATS.map((s) => (
+              <option key={s.key} value={s.key}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        Steps — one per line
+        <textarea
+          value={stepsText}
+          onChange={(e) => setStepsText(e.target.value)}
+          placeholder={'Pick three pieces\nDraft the layout\nShip it'}
+          rows={3}
+          required
+        />
+      </label>
+      <button className="btn-primary btn-block" type="submit">Send the card</button>
+    </form>
+  )
+}
+
+function TaskRow(props: {
+  task: Task
+  state: AppState
+  weather: Weather
+  onComplete: (t: Task) => void
+  onUndo: (t: Task) => void
+}) {
+  const { task, state, weather, onComplete, onUndo } = props
   const confidant = state.confidants.find((c) => c.id === task.confidantId)
   const statLabels = task.stats.map((k) => STATS.find((s) => s.key === k)?.label).join(' + ')
   const xp = task.difficulty === 'hard' ? 2 : 1
+  const blocked = !task.done && isOutdoorBlocked(task, weather)
+  const rainBonus = !task.done && hasRainBonus(task, weather)
   return (
-    <div className={`task-row ${task.done ? 'done' : ''}`}>
+    <div className={`task-row ${task.done ? 'done' : ''} ${blocked ? 'blocked' : ''}`}>
       <div className="task-main">
         <strong>{task.title}</strong>
         <span className="task-meta">
-          {statLabels} · +{xp} XP{task.difficulty === 'hard' ? ' (hard)' : ''}
+          {statLabels} · +{xp} XP{rainBonus ? ' +1 rain' : ''}{task.difficulty === 'hard' ? ' (hard)' : ''}
           {confidant ? ` · ♥ ${confidant.name}` : ''}
           {task.slot ? ` · ${SLOTS.find((s) => s.key === task.slot)?.label}` : ''}
+          {task.freeAction ? ' · Free action' : ''}
+          {task.recurring && task.recurring !== 'none' ? ` · ${task.recurring}` : ''}
+          {task.setting === 'outdoor' ? ' · Outdoors' : task.setting === 'indoor' ? ' · Indoors' : ''}
+          {task.fusedFrom ? ' · Fused' : ''}
         </span>
+        {blocked && <span className="blocked-note">☂ Blocked today — it is raining. Indoor tasks earn +1 XP instead.</span>}
       </div>
       {task.done ? (
         <button className="btn-ghost" onClick={() => onUndo(task)}>Undo</button>
       ) : (
-        <button className="btn-primary" onClick={() => onComplete(task)}>Complete</button>
+        <button className="btn-primary" disabled={blocked} onClick={() => onComplete(task)}>
+          {blocked ? 'Rained off' : 'Complete'}
+        </button>
       )}
     </div>
   )
@@ -357,7 +864,16 @@ function TaskRow(props: { task: Task; state: AppState; onComplete: (t: Task) => 
 
 function AddTaskForm(props: {
   state: AppState
-  onAdd: (i: { title: string; stats: StatKey[]; confidantId?: string; difficulty: Difficulty; slot?: Slot }) => void
+  onAdd: (i: {
+    title: string
+    stats: StatKey[]
+    confidantId?: string
+    difficulty: Difficulty
+    slot?: Slot
+    freeAction?: boolean
+    setting?: TaskSetting
+    recurring?: Recurrence
+  }) => void
 }) {
   const { state, onAdd } = props
   const [title, setTitle] = useState('')
@@ -365,6 +881,9 @@ function AddTaskForm(props: {
   const [confidantId, setConfidantId] = useState('')
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
   const [slot, setSlot] = useState('')
+  const [freeAction, setFreeAction] = useState(false)
+  const [setting, setSetting] = useState<TaskSetting>('any')
+  const [recurring, setRecurring] = useState<Recurrence>('none')
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -375,10 +894,14 @@ function AddTaskForm(props: {
       stats: [stat],
       confidantId: confidantId || undefined,
       difficulty,
-      slot: (slot as Slot) || undefined,
+      slot: freeAction ? undefined : (slot as Slot) || undefined,
+      freeAction: freeAction || undefined,
+      setting: setting === 'any' ? undefined : setting,
+      recurring: recurring === 'none' ? undefined : recurring,
     })
     setTitle('')
     setSlot('')
+    setFreeAction(false)
   }
 
   return (
@@ -405,15 +928,37 @@ function AddTaskForm(props: {
           </select>
         </label>
         <label>
+          Where?
+          <select value={setting} onChange={(e) => setSetting(e.target.value as TaskSetting)}>
+            <option value="any">Anywhere</option>
+            <option value="indoor">Indoors (+1 XP in the rain)</option>
+            <option value="outdoor">Outdoors (rained off in the rain)</option>
+          </select>
+        </label>
+      </div>
+      <div className="form-row">
+        <label>
           Time slot
-          <select value={slot} onChange={(e) => setSlot(e.target.value)}>
+          <select value={slot} onChange={(e) => setSlot(e.target.value)} disabled={freeAction}>
             <option value="">No slot</option>
             {SLOTS.map((s) => (
               <option key={s.key} value={s.key}>{s.label}</option>
             ))}
           </select>
         </label>
+        <label>
+          Repeats
+          <select value={recurring} onChange={(e) => setRecurring(e.target.value as Recurrence)}>
+            <option value="none">One-off</option>
+            <option value="daily">Daily (Mementos)</option>
+            <option value="weekly">Weekly (Mementos)</option>
+          </select>
+        </label>
       </div>
+      <label className="check-row">
+        <input type="checkbox" checked={freeAction} onChange={(e) => setFreeAction(e.target.checked)} />
+        Free action — quick, doesn&apos;t use a time slot
+      </label>
       <label>
         With a Confidant (optional)
         <select value={confidantId} onChange={(e) => setConfidantId(e.target.value)}>
@@ -428,14 +973,31 @@ function AddTaskForm(props: {
   )
 }
 
-/* ---------------- Stats ---------------- */
+/* ---------------- Stats + Downtime ---------------- */
 
-function StatsTab(props: { state: AppState }) {
-  const { state } = props
+function StatsTab(props: {
+  state: AppState
+  onAddDowntime: (i: { title: string; kind: DowntimeKind; stat: StatKey }) => void
+  onCompleteDowntime: (d: DowntimeItem) => void
+}) {
+  const { state, onAddDowntime, onCompleteDowntime } = props
+  const [title, setTitle] = useState('')
+  const [kind, setKind] = useState<DowntimeKind>('book')
+  const [stat, setStat] = useState<StatKey>('knowledge')
+  const open = state.downtime.filter((d) => !d.done)
+  const done = state.downtime.filter((d) => d.done)
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!title.trim()) return
+    onAddDowntime({ title: title.trim(), kind, stat })
+    setTitle('')
+  }
+
   return (
     <section>
       <h2>Social stats</h2>
-      <p className="hint">10 XP per rank, up to Rank 5. Normal tasks give +1 XP, hard tasks +2.</p>
+      <p className="hint">10 XP per rank, up to Rank 5. Normal tasks give +1 XP, hard tasks +2. Rainy indoor tasks +1.</p>
       {STATS.map((s) => {
         const xp = state.xp[s.key]
         const rank = statRank(xp)
@@ -454,28 +1016,95 @@ function StatsTab(props: { state: AppState }) {
             <p className="stat-xp">
               {xp} XP{rank < 5 ? ` · ${toNext} XP to Rank ${rank + 1}` : ' · MAX RANK'}
             </p>
+            {rank < 5 && <p className="stat-xp">Next rank unlocks: {STAT_UNLOCKS[s.key][rank + 1]}</p>}
           </div>
         )
       })}
+
+      <h3>Downtime</h3>
+      <p className="hint">
+        Books, films and places — the quiet stuff that still trains a stat. Finish one for +1 XP.
+      </p>
+      {open.length === 0 && <p className="hint">Nothing on the downtime list.</p>}
+      {open.map((d) => (
+        <div key={d.id} className="task-row">
+          <div className="task-main">
+            <strong>{d.title}</strong>
+            <span className="task-meta">
+              {d.kind === 'book' ? '📖 Book' : d.kind === 'film' ? '🎬 Film' : '📍 Place'} · +1 {statLabel(d.stat)} XP
+            </span>
+          </div>
+          <button className="btn-primary" onClick={() => onCompleteDowntime(d)}>Done</button>
+        </div>
+      ))}
+      {done.length > 0 && (
+        <>
+          <h3>Finished downtime</h3>
+          {done.map((d) => (
+            <div key={d.id} className="task-row done">
+              <div className="task-main">
+                <strong>{d.title}</strong>
+                <span className="task-meta">{statLabel(d.stat)} · +1 XP</span>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+      <form className="form-card" onSubmit={submit}>
+        <h3>Add downtime</h3>
+        <label>
+          What is it?
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. The Name of the Wind" required />
+        </label>
+        <div className="form-row">
+          <label>
+            Kind
+            <select value={kind} onChange={(e) => setKind(e.target.value as DowntimeKind)}>
+              <option value="book">Book</option>
+              <option value="film">Film / show</option>
+              <option value="place">Place to go</option>
+            </select>
+          </label>
+          <label>
+            Trains
+            <select value={stat} onChange={(e) => setStat(e.target.value as StatKey)}>
+              {STATS.map((s) => (
+                <option key={s.key} value={s.key}>{s.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <button className="btn-primary btn-block" type="submit">Add downtime</button>
+      </form>
     </section>
   )
 }
 
 /* ---------------- Confidants ---------------- */
 
-function ConfidantsTab(props: { state: AppState; onAdd: (i: { name: string; arcana: string; colour: string; note: string }) => void }) {
+function ConfidantsTab(props: {
+  state: AppState
+  onAdd: (i: { name: string; arcana: string; colour: string; note: string; gates?: StatGate[] }) => void
+}) {
   const { state, onAdd } = props
   const [name, setName] = useState('')
   const [arcana, setArcana] = useState('Fool')
   const [colour, setColour] = useState(CONFIDANT_COLOURS[0])
   const [note, setNote] = useState('')
+  const [gateStat, setGateStat] = useState('')
+  const [gateRank, setGateRank] = useState('4')
+  const [gateStatRank, setGateStatRank] = useState('3')
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!name.trim()) return
-    onAdd({ name: name.trim(), arcana, colour, note: note.trim() })
+    const gates = gateStat
+      ? [{ rank: Number(gateRank), stat: gateStat as StatKey, statRank: Number(gateStatRank) }]
+      : []
+    onAdd({ name: name.trim(), arcana, colour, note: note.trim(), gates })
     setName('')
     setNote('')
+    setGateStat('')
   }
 
   return (
@@ -483,23 +1112,46 @@ function ConfidantsTab(props: { state: AppState; onAdd: (i: { name: string; arca
       <h2>Confidants</h2>
       <p className="hint">
         Real people in your life. Complete a task tagged with them to earn bond points — 3 points ranks them up, up
-        to Rank 10.
+        to Rank 10. A task that trains their Arcana&apos;s stat earns a +1 affinity bonus.
       </p>
       {state.confidants.length === 0 && <p className="hint">No Confidants yet. Add your first below.</p>}
       <div className="confidant-grid">
-        {state.confidants.map((c) => (
-          <div key={c.id} className="confidant-card" style={{ borderTopColor: c.colour }}>
-            <div className="confidant-head">
-              <strong>{c.name}</strong>
-              <span className="arcana-tag" style={{ background: c.colour }}>{c.arcana}</span>
+        {state.confidants.map((c) => {
+          const affinityStat = arcanaStat(c.arcana)
+          const nextGate = gateForRank(c, c.rank + 1)
+          const abilities = confidantAbilities(c)
+          const memories = c.memories ?? []
+          return (
+            <div key={c.id} className="confidant-card" style={{ borderTopColor: c.colour }}>
+              <div className="confidant-head">
+                <strong>{c.name}</strong>
+                <span className="arcana-tag" style={{ background: c.colour }}>{c.arcana}</span>
+              </div>
+              <p className="rank-line">Rank {c.rank} · {c.points}/3 to next rank</p>
+              <div className="xp-bar small">
+                <div className="xp-fill" style={{ width: `${(c.points / 3) * 100}%` }} />
+              </div>
+              <p className="task-meta">Arcana {c.arcana} — affinity: {statLabel(affinityStat)}</p>
+              {nextGate && (
+                <p className="gate-note">
+                  🔒 Rank {nextGate.rank} needs {statLabel(nextGate.stat)} Rank {nextGate.statRank}
+                  {statRank(state.xp[nextGate.stat]) >= nextGate.statRank ? ' — met ✓' : ' — not yet'}
+                </p>
+              )}
+              {abilities.length > 0 && (
+                <ul className="ability-list">
+                  {abilities.map((a) => (
+                    <li key={a}>{a}</li>
+                  ))}
+                </ul>
+              )}
+              {c.note && <p className="confidant-note">{c.note}</p>}
+              {memories.map((m, i) => (
+                <p key={i} className="confidant-note memory">“{m}”</p>
+              ))}
             </div>
-            <p className="rank-line">Rank {c.rank} · {c.points}/3 to next rank</p>
-            <div className="xp-bar small">
-              <div className="xp-fill" style={{ width: `${(c.points / 3) * 100}%` }} />
-            </div>
-            {c.note && <p className="confidant-note">{c.note}</p>}
-          </div>
-        ))}
+          )
+        })}
       </div>
       <form className="form-card" onSubmit={submit}>
         <h3>Add a Confidant</h3>
@@ -525,6 +1177,35 @@ function ConfidantsTab(props: { state: AppState; onAdd: (i: { name: string; arca
           Note — what ranks them up?
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Gym together on Saturdays" />
         </label>
+        <h3>Stat gate (optional)</h3>
+        <p className="hint">Make a later rank need a stat first — shown on their card from day one, never a surprise.</p>
+        <div className="form-row">
+          <label>
+            Rank that needs it
+            <select value={gateRank} onChange={(e) => setGateRank(e.target.value)}>
+              {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => (
+                <option key={r} value={r}>Rank {r}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Needs stat
+            <select value={gateStat} onChange={(e) => setGateStat(e.target.value)}>
+              <option value="">No gate</option>
+              {STATS.map((s) => (
+                <option key={s.key} value={s.key}>{s.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            At rank
+            <select value={gateStatRank} onChange={(e) => setGateStatRank(e.target.value)} disabled={!gateStat}>
+              {[2, 3, 4, 5].map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+          </label>
+        </div>
         <button className="btn-primary btn-block" type="submit">Add Confidant</button>
       </form>
     </section>
@@ -533,12 +1214,21 @@ function ConfidantsTab(props: { state: AppState; onAdd: (i: { name: string; arca
 
 /* ---------------- Calendar ---------------- */
 
-function CalendarTab(props: { state: AppState; selectedDay: string; onSelect: (d: string) => void }) {
-  const { state, selectedDay, onSelect } = props
+function CalendarTab(props: {
+  state: AppState
+  selectedDay: string
+  onSelect: (d: string) => void
+  onWeather: (date: string, w: Weather) => void
+  onAddDeadline: (d: { title: string; date: string; note?: string }) => void
+}) {
+  const { state, selectedDay, onSelect, onWeather, onAddDeadline } = props
   const [view, setView] = useState(() => {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() }
   })
+  const [dlTitle, setDlTitle] = useState('')
+  const [dlDate, setDlDate] = useState(todayISO())
+  const [dlNote, setDlNote] = useState('')
   const first = new Date(view.year, view.month, 1)
   const startOffset = (first.getDay() + 6) % 7 // Monday-first
   const daysInMonth = new Date(view.year, view.month + 1, 0).getDate()
@@ -548,16 +1238,29 @@ function CalendarTab(props: { state: AppState; selectedDay: string; onSelect: (d
   }
   const monthName = first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
   const selected = state.days[selectedDay]
+  const selectedWeather = selected?.weather ?? 'sunny'
   const selectedTasks = useMemo(
     () => (selected ? selected.completed.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t) : []),
     [selected, state.tasks],
   )
+  const dayDeadlines = state.deadlines.filter((d) => d.date === selectedDay)
+  const upcoming = state.deadlines
+    .filter((d) => daysUntil(todayISO(), d.date) >= 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
 
   function shift(delta: number) {
     setView((v) => {
       const d = new Date(v.year, v.month + delta, 1)
       return { year: d.getFullYear(), month: d.getMonth() }
     })
+  }
+
+  function submitDeadline(e: React.FormEvent) {
+    e.preventDefault()
+    if (!dlTitle.trim()) return
+    onAddDeadline({ title: dlTitle.trim(), date: dlDate, note: dlNote.trim() || undefined })
+    setDlTitle('')
+    setDlNote('')
   }
 
   return (
@@ -579,6 +1282,8 @@ function CalendarTab(props: { state: AppState; selectedDay: string; onSelect: (d
           const slotted = Object.keys(log?.slots ?? {}).length
           const cleared = slotted > 0 && completedCount >= slotted && log!.completed.length > 0
           const isToday = iso === todayISO()
+          const hasDeadline = state.deadlines.some((d) => d.date === iso)
+          const isRainy = log?.weather === 'rainy'
           return (
             <button
               key={iso}
@@ -588,12 +1293,18 @@ function CalendarTab(props: { state: AppState; selectedDay: string; onSelect: (d
               <span>{Number(iso.slice(-2))}</span>
               {completedCount > 0 && <span className="cal-dot" aria-label={`${completedCount} tasks done`}>●</span>}
               {cleared && <span className="cal-star" aria-label="All slots cleared">★</span>}
+              {hasDeadline && <span className="cal-deadline" aria-label="Deadline">◆</span>}
+              {isRainy && <span className="cal-rain" aria-label="Rainy day">☂</span>}
             </button>
           )
         })}
       </div>
       <div className="day-detail">
         <h3>{dayLabel(selectedDay)}</h3>
+        <WeatherPicker weather={selectedWeather} onPick={(w) => onWeather(selectedDay, w)} />
+        {dayDeadlines.length > 0 && (
+          <p className="deadline-line">◆ Deadline today: {dayDeadlines.map((d) => d.title).join(', ')}</p>
+        )}
         {!selected || selected.completed.length === 0 ? (
           <p className="hint">Nothing completed that day. Missed days just stay empty — no punishment.</p>
         ) : (
@@ -604,6 +1315,144 @@ function CalendarTab(props: { state: AppState; selectedDay: string; onSelect: (d
           </ul>
         )}
       </div>
+
+      <h3>Deadlines — Palace dates</h3>
+      {upcoming.length === 0 && <p className="hint">No deadlines coming up. Add one below — exams, launches, trips.</p>}
+      {upcoming.map((d) => {
+        const n = daysUntil(todayISO(), d.date)
+        return (
+          <div key={d.id} className="deadline-card">
+            <strong>{d.title}</strong>
+            <span className="target-date">{n === 0 ? 'Today!' : `in ${n} day${n === 1 ? '' : 's'}`}</span>
+            <span className="task-meta">{dayLabel(d.date)}{d.note ? ` — ${d.note}` : ''}</span>
+          </div>
+        )
+      })}
+      <form className="form-card" onSubmit={submitDeadline}>
+        <h3>Add a deadline</h3>
+        <label>
+          What is it?
+          <input value={dlTitle} onChange={(e) => setDlTitle(e.target.value)} placeholder="e.g. Portfolio deadline" required />
+        </label>
+        <div className="form-row">
+          <label>
+            Date
+            <input type="date" value={dlDate} onChange={(e) => setDlDate(e.target.value)} required />
+          </label>
+          <label>
+            Note (optional)
+            <input value={dlNote} onChange={(e) => setDlNote(e.target.value)} placeholder="e.g. Submit by 5pm" />
+          </label>
+        </div>
+        <button className="btn-primary btn-block" type="submit">Add deadline</button>
+      </form>
+    </section>
+  )
+}
+
+/* ---------------- Velvet Room ---------------- */
+
+function VelvetTab(props: {
+  state: AppState
+  onFuse: (i: {
+    title: string
+    stats: StatKey[]
+    confidantId?: string
+    difficulty: Difficulty
+    slot?: Slot
+    freeAction?: boolean
+    setting?: TaskSetting
+    recurring?: Recurrence
+    fusedFrom?: string[]
+  }) => void
+}) {
+  const { state, onFuse } = props
+  const [firstId, setFirstId] = useState('')
+  const [secondId, setSecondId] = useState('')
+  const [fusedName, setFusedName] = useState('')
+  const tip = useMemo(() => {
+    const day = Number(todayISO().slice(-2))
+    return VELVET_TIPS[day % VELVET_TIPS.length]
+  }, [])
+  const fuseable = state.tasks.filter((t) => !t.done)
+  const first = fuseable.find((t) => t.id === firstId)
+  const second = fuseable.find((t) => t.id === secondId)
+  const suggestedName =
+    first && second ? `${first.title} + ${second.title}` : ''
+  const fused = state.tasks.filter((t) => t.fusedFrom && t.fusedFrom.length > 0)
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!first || !second || first.id === second.id) return
+    const stats = [...new Set([...first.stats, ...second.stats])] as StatKey[]
+    onFuse({
+      title: (fusedName.trim() || suggestedName).slice(0, 80),
+      stats,
+      difficulty: first.difficulty === 'hard' || second.difficulty === 'hard' ? 'hard' : 'normal',
+      recurring: 'daily',
+      fusedFrom: [first.id, second.id],
+    })
+    setFirstId('')
+    setSecondId('')
+    setFusedName('')
+  }
+
+  return (
+    <section>
+      <h2>The Velvet Room</h2>
+      <div className="velvet-card">
+        <p className="velvet-quote">“{tip}”</p>
+        <p className="task-meta">— the attendant, probably. (These words are ours, not Atlus&apos;s.)</p>
+      </div>
+
+      <h3>Fuse two routines</h3>
+      <p className="hint">
+        Pick two requests and fuse them into one daily routine — a run plus a podcast becomes one habit.
+        Fusion is just a shortcut for making a combined recurring task. Nothing else changes.
+      </p>
+      {fuseable.length < 2 && <p className="hint">You need at least two open requests to fuse.</p>}
+      <form className="form-card" onSubmit={submit}>
+        <label>
+          First routine
+          <select value={firstId} onChange={(e) => setFirstId(e.target.value)}>
+            <option value="">Pick one…</option>
+            {fuseable.map((t) => (
+              <option key={t.id} value={t.id}>{t.title}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Second routine
+          <select value={secondId} onChange={(e) => setSecondId(e.target.value)}>
+            <option value="">Pick one…</option>
+            {fuseable.map((t) => (
+              <option key={t.id} value={t.id}>{t.title}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Name the fusion (optional)
+          <input
+            value={fusedName}
+            onChange={(e) => setFusedName(e.target.value)}
+            placeholder={suggestedName || 'e.g. Run + podcast'}
+          />
+        </label>
+        <button className="btn-primary btn-block" type="submit" disabled={!first || !second || first.id === second.id}>
+          Fuse them
+        </button>
+      </form>
+      {fused.length > 0 && (
+        <>
+          <h3>Fused routines</h3>
+          {fused.map((t) => (
+            <p key={t.id} className="task-meta">✦ {t.title} — daily, {t.stats.map(statLabel).join(' + ')}</p>
+          ))}
+        </>
+      )}
+      <p className="hint">
+        The Compendium — every routine you have ever made, ready to summon again — comes later.
+      </p>
     </section>
   )
 }

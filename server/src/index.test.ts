@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppState } from '../../src/lib/types.ts'
+import { emptyState, type AppState } from '../../src/lib/types.ts'
 
 vi.mock('./db.ts', () => ({
   getDb: vi.fn(),
@@ -11,13 +11,7 @@ import app, { FIXED_USER_ID, resetMemoryState } from './index.ts'
 const BINDING_URL = 'postgres://binding-user:binding-pass@binding-host/db'
 
 function sampleState(createdAt = '2026-01-01T00:00:00.000Z'): AppState {
-  return {
-    tasks: [],
-    confidants: [],
-    xp: { knowledge: 0, guts: 0, charm: 0, kindness: 0, proficiency: 0 },
-    days: {},
-    createdAt,
-  }
+  return { ...emptyState(), createdAt }
 }
 
 function installDb(options?: { failExecute?: boolean; failSelect?: boolean }) {

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { neon } from '@neondatabase/serverless'
 import { loadEnvFile } from './load-env-file.mjs'
 
@@ -10,18 +10,23 @@ if (!databaseUrl) {
   process.exit(1)
 }
 
-const source = readFileSync(new URL('../server/src/db/migrations/0001_init.sql', import.meta.url), 'utf8')
-const statements = source
-  .split('\n')
-  .filter((line) => !line.trim().startsWith('--'))
-  .join('\n')
-  .split(';')
-  .map((statement) => statement.trim())
-  .filter(Boolean)
+const migrationsDir = new URL('../server/src/db/migrations/', import.meta.url)
+const files = readdirSync(migrationsDir)
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
 
 const sql = neon(databaseUrl)
-for (const statement of statements) {
-  await sql.query(statement)
+for (const file of files) {
+  const source = readFileSync(new URL(file, migrationsDir), 'utf8')
+  const statements = source
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((statement) => statement.trim())
+    .filter(Boolean)
+  for (const statement of statements) {
+    await sql.query(statement)
+  }
+  console.log(`Applied ${statements.length} statements from server/src/db/migrations/${file}`)
 }
-
-console.log(`Applied ${statements.length} statements from server/src/db/migrations/0001_init.sql`)
