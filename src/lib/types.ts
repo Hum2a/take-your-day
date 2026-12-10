@@ -78,6 +78,58 @@ export type TaskSetting = 'any' | 'indoor' | 'outdoor'
 
 export type Recurrence = 'none' | 'daily' | 'weekly'
 
+/** A part-time job (Later tier): a recurring slot activity that pays
+ *  fake yen and trains stats, like working at a shop in P5. Yen is
+ *  flavour / a score only — it buys nothing yet. */
+export interface Job {
+  id: string
+  title: string
+  workplace: string
+  /** Fake yen earned per shift. */
+  yenPerShift: number
+  /** Stats a shift trains (1-2). */
+  stats: StatKey[]
+  createdAt: string
+}
+
+/** A season of the year, derived from the date. Used for seasonal
+ *  flavour on the calendar (spring = new routines, autumn = focus weeks). */
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter'
+export const SEASON_INFO: Record<Season, { label: string; blurb: string }> = {
+  spring: { label: 'Spring', blurb: 'New routines. Plant something — a habit, a plan, a seed.' },
+  summer: { label: 'Summer', blurb: 'Long days. Do the big, bright things while the light lasts.' },
+  autumn: { label: 'Autumn', blurb: 'Focus weeks. Shorter days, sharper work.' },
+  winter: { label: 'Winter', blurb: 'Slow and steady. Small tasks, warm rooms, kept promises.' },
+}
+
+/** A planned big personal event day (P5 "school festival" style): a day
+ *  to look forward to and plan for, with a countdown. Unlike a
+ *  deadline, an event is something good — not something due. */
+export interface PlannedEvent {
+  id: string
+  title: string
+  date: string // ISO date
+  note?: string
+  createdAt: string
+}
+
+/** A real local spot (gym, library, café, park, home…): a place where
+ *  tasks happen. Tapping a spot filters tasks to things you can do there. */
+export interface Location {
+  id: string
+  name: string
+  icon: string
+  blurb: string
+}
+
+export const DEFAULT_LOCATIONS: Location[] = [
+  { id: 'loc-gym', name: 'Gym', icon: '🏋', blurb: 'Train, move, get strong.' },
+  { id: 'loc-library', name: 'Library', icon: '📚', blurb: 'Read, study, think.' },
+  { id: 'loc-cafe', name: 'Café', icon: '☕', blurb: 'Write, plan, meet someone.' },
+  { id: 'loc-park', name: 'Park', icon: '🌳', blurb: 'Walk, run, clear your head.' },
+  { id: 'loc-home', name: 'Home', icon: '🏠', blurb: 'Tidy, cook, rest, make things.' },
+]
+
 export interface Task {
   id: string
   title: string
@@ -99,6 +151,12 @@ export interface Task {
   targetId?: string
   /** Fusion: ids of the two tasks this one was fused from, if any. */
   fusedFrom?: string[]
+  /** Part-time job this shift belongs to, if it is a job shift. */
+  jobId?: string
+  /** Fake yen this task pays when completed (job shifts). */
+  yen?: number
+  /** Local spot this task happens at (a Location id), if any. */
+  location?: string
 }
 
 /** A stat gate on a Confidant rank-up: to reach `rank`, the user must
@@ -199,6 +257,18 @@ export interface AppState {
    *  ever rewarded once. */
   floorPaid: Record<string, number>
   createdAt: string
+  /** Later tier: part-time jobs and the fake yen balance they earn. */
+  jobs?: Job[]
+  yen?: number
+  /** Later tier: planned big event days (good things to look forward to). */
+  events?: PlannedEvent[]
+  /** Later tier: local spots. Defaults to DEFAULT_LOCATIONS when absent. */
+  locations?: Location[]
+  /** Later tier: New Game+ seasons. Starting a new season is explicit,
+   *  never automatic: it adds a small XP head start to every stat and
+   *  increments the season counter. Nothing is reset or lost. */
+  seasonsCompleted?: number
+  lastSeasonStart?: string // ISO date the current season began
 }
 
 export function emptyState(): AppState {
@@ -214,6 +284,12 @@ export function emptyState(): AppState {
     mementosFloors: 0,
     floorPaid: {},
     createdAt: new Date().toISOString(),
+    jobs: [],
+    yen: 0,
+    events: [],
+    locations: [...DEFAULT_LOCATIONS],
+    seasonsCompleted: 0,
+    lastSeasonStart: todayISO(),
   }
 }
 

@@ -35,6 +35,11 @@ export const tasks = pgTable('tasks', {
   recurring: text('recurring').notNull().default('none'),
   targetId: uuid('target_id'),
   fusedFrom: jsonb('fused_from').$type<string[]>(),
+  // Later tier: a job shift's job, the fake yen it pays, and the local
+  // spot it happens at.
+  jobId: uuid('job_id'),
+  yen: integer('yen').notNull().default(0),
+  location: text('location'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })
 
@@ -103,5 +108,37 @@ export const downtime = pgTable('downtime', {
   stat: text('stat').notNull(),
   done: integer('done').notNull().default(0),
   doneDate: text('done_date'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+/** Later tier: part-time jobs — a recurring slot activity that pays
+ *  fake yen and trains stats. Yen is flavour only; it buys nothing. */
+export const jobs = pgTable('jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull(),
+  title: text('title').notNull(),
+  workplace: text('workplace').notNull().default(''),
+  yenPerShift: integer('yen_per_shift').notNull().default(0),
+  stats: jsonb('stats').$type<string[]>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+/** Later tier: planned big event days (good days to look forward to). */
+export const events = pgTable('events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull(),
+  title: text('title').notNull(),
+  date: text('date').notNull(),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+/** Later tier: real local spots (gym, library, café, park, home, …). */
+export const locations = pgTable('locations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull(),
+  name: text('name').notNull(),
+  icon: text('icon').notNull().default('📍'),
+  blurb: text('blurb').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })

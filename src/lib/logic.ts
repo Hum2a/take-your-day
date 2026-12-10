@@ -31,12 +31,17 @@ import type {
   Confidant,
   DayLog,
   Difficulty,
+  Job,
+  Location,
+  PlannedEvent,
+  Season,
   StatGate,
   StatKey,
   TargetStep,
   Task,
   Weather,
 } from './types'
+import { DEFAULT_LOCATIONS } from './types'
 
 export const XP_PER_RANK = 10
 export const MAX_STAT_RANK = 5
@@ -323,3 +328,157 @@ export function floorsCleared(completions: number): number {
 export function targetIsComplete(steps: TargetStep[]): boolean {
   return steps.length > 0 && steps.every((s) => s.done)
 }
+
+/* ---------------- Later tier: seasons, jobs, dimming, compendium,
+   All-Out Attack, New Game+ ---------------- */
+
+/** Days of neglect after which a Confidant's card dims ("it's been a
+ *  while"). No punishment, no rank loss — just a nudge. */
+export const STALE_AFTER_DAYS = 14
+/** Fake yen head start per stat when a new season begins. */
+export const NG_PLUS_HEAD_START_XP = 5
+/** Max XP a stat can hold after a New Game+ head start (so the bonus
+ *  never pushes a stat past rank 2 on its own). */
+export const NG_PLUS_MAX_XP = 15
+
+/** Season for an ISO date (northern hemisphere, calendar seasons). */
+export function seasonForDate(iso: string): Season {
+  const month = Number(iso.slice(5, 7))
+  if (month >= 3 && month <= 5) return 'spring'
+  if (month >= 6 && month <= 8) return 'summer'
+  if (month >= 9 && month <= 11) return 'autumn'
+  return 'winter'
+}
+
+/** Whole days since a Confidant was last seen, or null if never seen
+ *  (a brand-new Confidant is never "stale"). */
+export function daysSinceLastSeen(confidant: Pick<Confidant, 'lastSeenDate'>, today: string): number | null {
+  if (!confidant.lastSeenDate) return null
+  const a = new Date(`${confidant.lastSeenDate}T12:00:00`).getTime()
+  const b = new Date(`${today}T12:00:00`).getTime()
+  return Math.round((b - a) / 86_400_000)
+}
+
+/** True when a Confidant has not been seen for STALE_AFTER_DAYS or more.
+ *  Never true for a Confidant with no last-seen date yet. */
+export function isConfidantStale(confidant: Pick<Confidant, 'lastSeenDate'>, today: string): boolean {
+  const days = daysSinceLastSeen(confidant, today)
+  return days !== null && days >= STALE_AFTER_DAYS
+}
+
+/** XP + yen earned by working one shift of a job. A shift trains each of
+ *  the job's stats (+1 XP each) and pays the job's yen. */
+export function jobShiftRewards(job: Pick<Job, 'yenPerShift' | 'stats'>): {
+  xp: Partial<Record<StatKey, number>>
+  yen: number
+} {
+  const xp: Partial<Record<StatKey, number>> = {}
+  for (const stat of job.stats) xp[stat] = 1
+  return { xp, yen: job.yenPerShift }
+}
+
+/** True when every slotted task for the day is completed — an All-Out
+ *  Attack day. Needs at least one slotted task, otherwise an empty day
+ *  would "attack" itself. */
+export function isAllOutAttack(log: Pick<DayLog, 'slots' | 'completed'>): boolean {
+  const slotted = Object.values(log.slots).filter(Boolean)
+  return slotted.length === 3 && slotted.every((id) => log.completed.includes(id as string))
+}
+
+/** A Compendium entry: one routine (a task shape) ever created, with how
+ *  many times it was completed, so it can be summoned again. */
+export interface CompendiumEntry {
+  key: string
+  title: string
+  stats: StatKey[]
+  difficulty: Difficulty
+  setting?: Task['setting']
+  recurring?: Task['recurring']
+  location?: string
+  completions: number
+}
+
+/**
+ * Build the Compendium from all tasks ever created plus the day logs.
+ * Groups by title + stats (case-insensitive title), counts completions
+ * from the day logs (so rollover never erases history), and sorts most
+ * completed first. Tasks never leave state, so the catalogue is complete.
+ */
+export function buildCompendium(tasks: Task[], days: Record<string, DayLog>): CompendiumEntry[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const counts = new Map<string, number>()
+  const byKey = new Map<string, CompendiumEntry>()
+  for (const t of tasks) {
+    const key = `${t.title.trim().toLowerCase()}|${[...t.stats].sort().join(',')}`
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        key,
+        title: t.title,
+        stats: [...t.stats],
+        difficulty: t.difficulty,
+        setting: t.setting,
+        recurring: t.recurring,
+        location: t.location,
+        completions: 0,
+      })
+    }
+  }
+  for (const log of Object.values(days)) {
+    for (const id of log.completed) {
+      const task = byId.get(id)
+      if (!task) continue
+      const key = `${task.title.trim().toLowerCase()}|${[...task.stats].sort().join(',')}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+  }
+  // Tasks completed today but whose completion was undone never enter a
+  // log; count currently-done tasks not already in a log as one each.
+  for (const t of tasks) {
+    if (!t.done || !t.doneDate) continue
+    const key = `${t.title.trim().toLowerCase()}|${[...t.stats].sort().join(',')}`
+    const inLog = Object.values(days).some((log) => log.completed.includes(t.id))
+    if (!inLog) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const [key, n] of counts) {
+    const entry = byKey.get(key)
+    if (entry) entry.completions = n
+  }
+  return [...byKey.values()].sort((a, b) => b.completions - a.completions || a.title.localeCompare(b.title))
+}
+
+/** Tasks that happen at a given local spot (or all tasks when no spot). */
+export function tasksAtLocation(tasks: Task[], locationId: string | null): Task[] {
+  if (!locationId) return tasks
+  return tasks.filter((t) => t.location === locationId)
+}
+
+/**
+ * New Game+ head start: starting a new season adds NG_PLUS_HEAD_START_XP
+ * to every stat (capped at NG_PLUS_MAX_XP so the bonus alone never
+ * pushes a stat past rank 2) and increments the season counter. Nothing
+ * is reset or lost — the bonus is a head start, not a wipe.
+ */
+export function newGamePlusXp(
+  xp: Record<StatKey, number>,
+): { xp: Record<StatKey, number>; bonus: number } {
+  const next = { ...xp }
+  for (const key of Object.keys(next) as StatKey[]) {
+    // A head start only ever adds: low stats rise towards the cap, high
+    // stats are untouched. It can never take XP away.
+    next[key] = Math.max(next[key], Math.min(NG_PLUS_MAX_XP, next[key] + NG_PLUS_HEAD_START_XP))
+  }
+  return { xp: next, bonus: NG_PLUS_HEAD_START_XP }
+}
+
+/** Planned events coming up, nearest first. */
+export function upcomingEvents(events: PlannedEvent[], today: string): PlannedEvent[] {
+  return events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** A location list with the built-in defaults filled in for old saves
+ *  that predate locations. */
+export function withDefaultLocations(locations: Location[] | undefined): Location[] {
+  if (!locations || locations.length === 0) return [...DEFAULT_LOCATIONS]
+  return locations
+}
+

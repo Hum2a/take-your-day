@@ -1,8 +1,10 @@
-// Take Your Day — v1.
+// Take Your Day — later tier.
 // Persona 5-inspired habit tracker: 3 time slots a day, 5 social stats,
 // Confidants with Arcana affinity + abilities + stat gates, Mementos tasks
 // (incl. recurring depths), Calling Card targets, Velvet Room, Downtime,
-// weather + deadlines on the calendar, Tomorrow planner, free actions.
+// weather + deadlines on the calendar, Tomorrow planner, free actions,
+// plus the later tier: part-time jobs (yen), seasons & events, Confidant
+// dimming, Compendium, Hideout, All-Out Attack, local spots, New Game+.
 // All UI is original — no Atlus assets. State lives in localStorage; the
 // Hono API (see server/) is an optional sync target, never a requirement.
 // See README.md and ~/workspace/persona-habit-tracker-plan.md.
@@ -11,20 +13,33 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   applyConfidantPointsWithGates,
   arcanaStat,
+  buildCompendium,
+  type CompendiumEntry,
   confidantAbilities,
   confidantPointsFor,
+  CONFIDANT_POINTS_PER_RANK,
+  daysSinceLastSeen,
   FLOOR_BONUS_XP,
   floorsCleared,
   gateForRank,
   hasRainBonus,
+  isAllOutAttack,
+  isConfidantStale,
   isOutdoorBlocked,
+  MAX_CONFIDANT_RANK,
+  newGamePlusXp,
+  NG_PLUS_HEAD_START_XP,
   rankUpsFromXp,
   rolloverRecurring,
+  seasonForDate,
   statRank,
   TARGET_CLEAR_XP,
   targetIsComplete,
+  tasksAtLocation,
   taskXp,
+  upcomingEvents,
   weeklyRecurringCompletions,
+  withDefaultLocations,
   xpToNextRank,
   XP_PER_RANK,
 } from './lib/logic'
@@ -33,6 +48,7 @@ import {
   addDaysISO,
   daysUntil,
   emptyState,
+  SEASON_INFO,
   SLOTS,
   STATS,
   STAT_UNLOCKS,
@@ -47,6 +63,9 @@ import {
   type Difficulty,
   type DowntimeItem,
   type DowntimeKind,
+  type Job,
+  type Location,
+  type PlannedEvent,
   type Recurrence,
   type Slot,
   type StatGate,
@@ -59,7 +78,7 @@ import {
 } from './lib/types'
 import './index.css'
 
-type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet'
+type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet' | 'hideout'
 
 const ARCANAS = [
   'Fool', 'Magician', 'Priestess', 'Empress', 'Emperor', 'Hierophant', 'Lovers',
@@ -104,6 +123,13 @@ export default function App() {
       downtime: loaded.downtime ?? [],
       mementosFloors: loaded.mementosFloors ?? 0,
       floorPaid: loaded.floorPaid ?? {},
+      // Later tier: old saves predate these fields, so default them here.
+      jobs: loaded.jobs ?? [],
+      yen: loaded.yen ?? 0,
+      events: loaded.events ?? [],
+      locations: withDefaultLocations(loaded.locations),
+      seasonsCompleted: loaded.seasonsCompleted ?? 0,
+      lastSeasonStart: loaded.lastSeasonStart ?? loaded.createdAt.slice(0, 10),
     }
   })
   const [tab, setTab] = useState<Tab>('today')
@@ -115,6 +141,14 @@ export default function App() {
   const [clearedTarget, setClearedTarget] = useState<Target | null>(null)
   const [floorCleared, setFloorCleared] = useState<number | null>(null)
   const [selectedDay, setSelectedDay] = useState<string>(todayISO())
+  // Later tier overlays: All-Out Attack (once per day) and New Game+.
+  const [allOutAttack, setAllOutAttack] = useState<{
+    gains: Partial<Record<StatKey, number>>
+    yen: number
+    tasks: Task[]
+  } | null>(null)
+  const [aoaShownDates, setAoaShownDates] = useState<string[]>([])
+  const [newSeason, setNewSeason] = useState<number | null>(null)
 
   // Persist locally on every change; best-effort push to the API.
   useEffect(() => {
@@ -151,6 +185,16 @@ export default function App() {
     const nextXp = { ...state.xp }
     for (const [k, v] of Object.entries(gains)) nextXp[k as StatKey] += v ?? 0
     return { nextXp, ups }
+  }
+
+  /** XP gained between two XP snapshots, per stat (only positive gains). */
+  function xpDiff(after: Record<StatKey, number>, before: Record<StatKey, number>) {
+    const out: Partial<Record<StatKey, number>> = {}
+    for (const key of STATS.map((s) => s.key)) {
+      const diff = after[key] - before[key]
+      if (diff > 0) out[key] = diff
+    }
+    return out
   }
 
   function completeTask(task: Task) {
@@ -201,6 +245,20 @@ export default function App() {
       }
     }
 
+    // Part-time jobs: a completed shift pays its fake yen into the balance.
+    const yenEarned = task.yen ?? 0
+
+    // All-Out Attack: all three slots filled and completed today. Show
+    // the celebration once per day — a party, not a mechanic.
+    let aoa: { gains: Partial<Record<StatKey, number>>; yen: number; tasks: Task[] } | null = null
+    if (isAllOutAttack(log) && !aoaShownDates.includes(today)) {
+      // log.completed already includes this task, so the day's tasks are
+      // exactly the tasks in the log.
+      const tasksDone = state.tasks.filter((t) => log.completed.includes(t.id))
+      const yenToday = tasksDone.reduce((sum, t) => sum + (t.yen ?? 0), 0)
+      aoa = { gains: xpDiff(finalXp, state.xp), yen: yenToday, tasks: tasksDone }
+    }
+
     setState((s) => ({
       ...s,
       tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, done: true, doneDate: today } : t)),
@@ -209,6 +267,7 @@ export default function App() {
       days: nextDays,
       mementosFloors: finalFloors,
       floorPaid: finalFloorPaid,
+      yen: (s.yen ?? 0) + yenEarned,
     }))
     if (ups.length > 0) setRankUps(ups)
     if (rankedConfidant) {
@@ -217,6 +276,10 @@ export default function App() {
     }
     if (blocked) setGateBlocked(blocked)
     if (floorJustCleared !== null) setFloorCleared(floorJustCleared)
+    if (aoa) {
+      setAllOutAttack(aoa)
+      setAoaShownDates((d) => [...d, today])
+    }
   }
 
   function addTask(input: {
@@ -229,6 +292,9 @@ export default function App() {
     setting?: TaskSetting
     recurring?: Recurrence
     fusedFrom?: string[]
+    jobId?: string
+    yen?: number
+    location?: string
   }) {
     const task: Task = { id: uid(), done: false, date: today, ...input }
     setState((s) => {
@@ -239,6 +305,66 @@ export default function App() {
       }
       return { ...s, tasks: [...s.tasks, task], days }
     })
+  }
+
+  /** Later tier: add a part-time job template (the shifts are tasks). */
+  function addJob(input: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) {
+    const job: Job = { id: uid(), createdAt: new Date().toISOString(), ...input }
+    setState((s) => ({ ...s, jobs: [...(s.jobs ?? []), job] }))
+  }
+
+  /** Later tier: schedule one shift of a job into a time slot today. The
+   *  shift is a normal task (with jobId + yen), so slots, weather and XP
+   *  all work exactly as they do for any other task. */
+  function scheduleShift(job: Job, slot: Slot) {
+    addTask({
+      title: `${job.title} shift`,
+      stats: job.stats,
+      difficulty: 'normal',
+      slot,
+      jobId: job.id,
+      yen: job.yenPerShift,
+    })
+  }
+
+  /** Later tier: add a planned big event day. */
+  function addEvent(input: { title: string; date: string; note?: string }) {
+    const e: PlannedEvent = { id: uid(), createdAt: new Date().toISOString(), ...input }
+    setState((s) => ({ ...s, events: [...(s.events ?? []), e].sort((a, b) => a.date.localeCompare(b.date)) }))
+  }
+
+  /** Later tier: add a custom local spot. */
+  function addLocation(input: { name: string; icon: string; blurb: string }) {
+    const loc: Location = { id: uid(), ...input }
+    setState((s) => ({ ...s, locations: [...withDefaultLocations(s.locations), loc] }))
+  }
+
+  /** Later tier: summon a routine from the Compendium — a fresh open copy
+   *  of a routine you have made before, instead of rebuilding it. */
+  function summonRoutine(entry: CompendiumEntry) {
+    addTask({
+      title: entry.title,
+      stats: entry.stats,
+      difficulty: entry.difficulty,
+      setting: entry.setting,
+      recurring: entry.recurring,
+      location: entry.location,
+    })
+  }
+
+  /** Later tier: New Game+ — start a new season. Explicit only, never
+   *  automatic: +5 XP head start to every stat (never a loss), season
+   *  counter goes up, nothing is reset. */
+  function startNewSeason() {
+    const { xp } = newGamePlusXp(state.xp)
+    const nextSeason = (state.seasonsCompleted ?? 0) + 1
+    setState((s) => ({
+      ...s,
+      xp,
+      seasonsCompleted: nextSeason,
+      lastSeasonStart: today,
+    }))
+    setNewSeason(nextSeason)
   }
 
   function addConfidant(input: { name: string; arcana: string; colour: string; note: string; gates?: StatGate[] }) {
@@ -365,6 +491,7 @@ export default function App() {
     { key: 'confidants', label: 'Confidants' },
     { key: 'calendar', label: 'Calendar' },
     { key: 'velvet', label: 'Velvet' },
+    { key: 'hideout', label: 'Hideout' },
   ]
 
   return (
@@ -402,6 +529,8 @@ export default function App() {
             onAdd={addTask}
             onWeather={(w) => setWeather(today, w)}
             onPlanTomorrow={planTomorrow}
+            onAddJob={addJob}
+            onScheduleShift={scheduleShift}
           />
         )}
         {tab === 'mementos' && (
@@ -414,12 +543,18 @@ export default function App() {
             onAdd={addTask}
             onAddTarget={addTarget}
             onToggleStep={toggleTargetStep}
+            onAddLocation={addLocation}
           />
         )}
         {tab === 'stats' && (
-          <StatsTab state={state} onAddDowntime={addDowntime} onCompleteDowntime={completeDowntime} />
+          <StatsTab
+            state={state}
+            onAddDowntime={addDowntime}
+            onCompleteDowntime={completeDowntime}
+            onNewSeason={startNewSeason}
+          />
         )}
-        {tab === 'confidants' && <ConfidantsTab state={state} onAdd={addConfidant} />}
+        {tab === 'confidants' && <ConfidantsTab state={state} today={today} onAdd={addConfidant} />}
         {tab === 'calendar' && (
           <CalendarTab
             state={state}
@@ -427,9 +562,11 @@ export default function App() {
             onSelect={setSelectedDay}
             onWeather={setWeather}
             onAddDeadline={addDeadline}
+            onAddEvent={addEvent}
           />
         )}
-        {tab === 'velvet' && <VelvetTab state={state} onFuse={addTask} />}
+        {tab === 'velvet' && <VelvetTab state={state} onFuse={addTask} onSummon={summonRoutine} />}
+        {tab === 'hideout' && <HideoutTab state={state} today={today} />}
       </main>
 
       <footer className="app-footer">
@@ -546,6 +683,47 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {allOutAttack && (
+        <div className="overlay" role="dialog" aria-label="All-Out Attack">
+          <div className="rankup-card aoa-card">
+            <div className="starburst" aria-hidden="true">★</div>
+            <p className="aoa-title">ALL-OUT ATTACK!</p>
+            <p>
+              All three slots cleared. The day is yours — every single part of it.
+            </p>
+            <ul className="aoa-list">
+              {allOutAttack.tasks.map((t) => (
+                <li key={t.id}>{t.title}</li>
+              ))}
+            </ul>
+            <p className="rankup-sub">
+              {Object.entries(allOutAttack.gains)
+                .map(([k, v]) => `+${v} ${statLabel(k as StatKey)}`)
+                .join(' · ') || 'No XP this time — the win is the day itself.'}
+              {allOutAttack.yen > 0 ? ` · +¥${allOutAttack.yen}` : ''}
+            </p>
+            <button className="btn-primary" onClick={() => setAllOutAttack(null)}>Take your day!</button>
+          </div>
+        </div>
+      )}
+
+      {newSeason !== null && (
+        <div className="overlay" role="dialog" aria-label="New season">
+          <div className="rankup-card">
+            <div className="starburst" aria-hidden="true">✦</div>
+            <p>
+              <strong>Season {newSeason} begins!</strong>
+            </p>
+            <p className="rankup-sub">
+              A new season, a carried-over head start: +{NG_PLUS_HEAD_START_XP} XP to every stat that needed it.
+              Nothing was lost — your Confidants, tasks and targets are all still here. This is New Game+, the
+              gentle kind.
+            </p>
+            <button className="btn-primary" onClick={() => setNewSeason(null)}>Begin Season {newSeason}</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -592,16 +770,29 @@ function TodayTab(props: {
     freeAction?: boolean
     setting?: TaskSetting
     recurring?: Recurrence
+    jobId?: string
+    yen?: number
+    location?: string
   }) => void
   onWeather: (w: Weather) => void
   onPlanTomorrow: (slot: Slot, taskId: string) => void
+  onAddJob: (i: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) => void
+  onScheduleShift: (job: Job, slot: Slot) => void
 }) {
-  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift } = props
   const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
   const openTasks = state.tasks.filter((t) => !t.done)
+  const season = seasonForDate(todayISO())
+  const seasonInfo = SEASON_INFO[season]
+  const jobs = state.jobs ?? []
+  const yen = state.yen ?? 0
   return (
     <section>
       <h2>Today&apos;s plan</h2>
+      <div className="season-banner">
+        <strong>{seasonInfo.label}</strong> — {seasonInfo.blurb}
+        {yen > 0 && <span className="yen-badge">¥{yen.toLocaleString('en-GB')}</span>}
+      </div>
       <WeatherPicker weather={weather} onPick={onWeather} />
       <p className="hint">
         One activity per slot. {cleared} of 3 slots cleared
@@ -660,8 +851,92 @@ function TodayTab(props: {
         )
       })}
 
+      <h3>Part-time jobs</h3>
+      <p className="hint">
+        Work a shift in a slot: it trains stats and pays fake yen. Yen is a score for now — it buys nothing yet.
+        {yen > 0 ? ` You have ¥${yen.toLocaleString('en-GB')}.` : ''}
+      </p>
+      {jobs.length === 0 && <p className="hint">No jobs yet. Add one below — the café, the shop, the library desk.</p>}
+      {jobs.map((job) => (
+        <JobRow key={job.id} job={job} log={log} onScheduleShift={onScheduleShift} />
+      ))}
+      <AddJobForm onAdd={onAddJob} />
+
       <AddTaskForm state={state} onAdd={onAdd} />
     </section>
+  )
+}
+
+function JobRow(props: { job: Job; log: DayLog; onScheduleShift: (job: Job, slot: Slot) => void }) {
+  const { job, log, onScheduleShift } = props
+  const [slot, setSlot] = useState<Slot>('afternoon')
+  void log // The shift lands in the chosen slot via addTask; the slot card shows it.
+  return (
+    <div className="task-row">
+      <div className="task-main">
+        <strong>{job.title}</strong>
+        <span className="task-meta">
+          {job.workplace} · ¥{job.yenPerShift} per shift · {job.stats.map(statLabel).join(' + ')} +1 XP each
+        </span>
+      </div>
+      <select
+        value={slot}
+        onChange={(e) => setSlot(e.target.value as Slot)}
+        aria-label={`Shift slot for ${job.title}`}
+        className="shift-slot-select"
+      >
+        {SLOTS.map((s) => (
+          <option key={s.key} value={s.key}>{s.label}</option>
+        ))}
+      </select>
+      <button className="btn-primary" onClick={() => onScheduleShift(job, slot)}>Work a shift</button>
+    </div>
+  )
+}
+
+function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) => void }) {
+  const { onAdd } = props
+  const [title, setTitle] = useState('')
+  const [workplace, setWorkplace] = useState('')
+  const [yen, setYen] = useState('500')
+  const [stat, setStat] = useState<StatKey>('proficiency')
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!title.trim() || !workplace.trim()) return
+    const yenNum = Math.max(0, Math.floor(Number(yen) || 0))
+    onAdd({ title: title.trim(), workplace: workplace.trim(), yenPerShift: yenNum, stats: [stat] })
+    setTitle('')
+    setWorkplace('')
+  }
+
+  return (
+    <form className="form-card" onSubmit={submit}>
+      <h3>Add a part-time job</h3>
+      <label>
+        Job
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Barista" required />
+      </label>
+      <label>
+        Workplace
+        <input value={workplace} onChange={(e) => setWorkplace(e.target.value)} placeholder="e.g. The café on the corner" required />
+      </label>
+      <div className="form-row">
+        <label>
+          Yen per shift
+          <input type="number" min="0" value={yen} onChange={(e) => setYen(e.target.value)} required />
+        </label>
+        <label>
+          Trains
+          <select value={stat} onChange={(e) => setStat(e.target.value as StatKey)}>
+            {STATS.map((s) => (
+              <option key={s.key} value={s.key}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <button className="btn-primary btn-block" type="submit">Add job</button>
+    </form>
   )
 }
 
@@ -682,13 +957,21 @@ function MementosTab(props: {
     freeAction?: boolean
     setting?: TaskSetting
     recurring?: Recurrence
+    jobId?: string
+    yen?: number
+    location?: string
   }) => void
   onAddTarget: (i: { title: string; date: string; rewardStat: StatKey; steps: string[] }) => void
   onToggleStep: (s: TargetStep) => void
+  onAddLocation: (i: { name: string; icon: string; blurb: string }) => void
 }) {
-  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep } = props
-  const open = state.tasks.filter((t) => !t.done)
-  const done = state.tasks.filter((t) => t.done)
+  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation } = props
+  const [spotFilter, setSpotFilter] = useState<string | null>(null)
+  const [newSpotName, setNewSpotName] = useState('')
+  const [newSpotIcon, setNewSpotIcon] = useState('📍')
+  const locations = withDefaultLocations(state.locations)
+  const open = tasksAtLocation(state.tasks.filter((t) => !t.done), spotFilter)
+  const done = tasksAtLocation(state.tasks.filter((t) => t.done), spotFilter)
   const recurring = open.filter((t) => t.recurring && t.recurring !== 'none')
   const oneOff = open.filter((t) => !t.recurring || t.recurring === 'none')
   const weather = (state.days[todayISO()] ?? { weather: 'sunny' }).weather ?? 'sunny'
@@ -696,6 +979,52 @@ function MementosTab(props: {
     <section>
       <h2>Mementos — requests</h2>
       <p className="hint">Every task is a request. Finish it, earn the XP, and the request is cleared.</p>
+
+      <h3>Local spots</h3>
+      <p className="hint">Tap a spot to see only the things you can do there.</p>
+      <div className="spot-row" role="group" aria-label="Filter by spot">
+        <button className={`spot-chip ${spotFilter === null ? 'active' : ''}`} onClick={() => setSpotFilter(null)}>
+          All places
+        </button>
+        {locations.map((l) => (
+          <button
+            key={l.id}
+            className={`spot-chip ${spotFilter === l.id ? 'active' : ''}`}
+            onClick={() => setSpotFilter(spotFilter === l.id ? null : l.id)}
+            title={l.blurb}
+          >
+            {l.icon} {l.name}
+          </button>
+        ))}
+      </div>
+      {spotFilter && (
+        <p className="hint">
+          Showing requests at {locations.find((l) => l.id === spotFilter)?.name ?? 'this spot'} — tap it again to
+          clear the filter.
+        </p>
+      )}
+      <form
+        className="spot-add"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!newSpotName.trim()) return
+          onAddLocation({ name: newSpotName.trim(), icon: newSpotIcon, blurb: 'A place you go.' })
+          setNewSpotName('')
+        }}
+      >
+        <input
+          value={newSpotName}
+          onChange={(e) => setNewSpotName(e.target.value)}
+          placeholder="Add a spot — e.g. Beach"
+          aria-label="New spot name"
+        />
+        <select value={newSpotIcon} onChange={(e) => setNewSpotIcon(e.target.value)} aria-label="Spot icon">
+          {['📍', '🏋', '📚', '☕', '🌳', '🏠', '🏖', '🏪', '🎵', '🚲'].map((i) => (
+            <option key={i} value={i}>{i}</option>
+          ))}
+        </select>
+        <button className="btn-ghost" type="submit">Add spot</button>
+      </form>
 
       <div className="depth-card">
         <strong>Mementos depths — floor {floorsThisWeek}</strong>
@@ -834,6 +1163,9 @@ function TaskRow(props: {
   const xp = task.difficulty === 'hard' ? 2 : 1
   const blocked = !task.done && isOutdoorBlocked(task, weather)
   const rainBonus = !task.done && hasRainBonus(task, weather)
+  const locationName = task.location
+    ? state.locations?.find((l) => l.id === task.location)?.name ?? task.location
+    : undefined
   return (
     <div className={`task-row ${task.done ? 'done' : ''} ${blocked ? 'blocked' : ''}`}>
       <div className="task-main">
@@ -846,6 +1178,8 @@ function TaskRow(props: {
           {task.recurring && task.recurring !== 'none' ? ` · ${task.recurring}` : ''}
           {task.setting === 'outdoor' ? ' · Outdoors' : task.setting === 'indoor' ? ' · Indoors' : ''}
           {task.fusedFrom ? ' · Fused' : ''}
+          {task.yen ? ` · ¥${task.yen}` : ''}
+          {locationName ? ` · 📍 ${locationName}` : ''}
         </span>
         {blocked && <span className="blocked-note">☂ Blocked today — it is raining. Indoor tasks earn +1 XP instead.</span>}
       </div>
@@ -873,6 +1207,9 @@ function AddTaskForm(props: {
     freeAction?: boolean
     setting?: TaskSetting
     recurring?: Recurrence
+    jobId?: string
+    yen?: number
+    location?: string
   }) => void
 }) {
   const { state, onAdd } = props
@@ -884,6 +1221,7 @@ function AddTaskForm(props: {
   const [freeAction, setFreeAction] = useState(false)
   const [setting, setSetting] = useState<TaskSetting>('any')
   const [recurring, setRecurring] = useState<Recurrence>('none')
+  const [location, setLocation] = useState('')
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -898,6 +1236,7 @@ function AddTaskForm(props: {
       freeAction: freeAction || undefined,
       setting: setting === 'any' ? undefined : setting,
       recurring: recurring === 'none' ? undefined : recurring,
+      location: location || undefined,
     })
     setTitle('')
     setSlot('')
@@ -968,6 +1307,15 @@ function AddTaskForm(props: {
           ))}
         </select>
       </label>
+      <label>
+        Where? (local spot, optional)
+        <select value={location} onChange={(e) => setLocation(e.target.value)}>
+          <option value="">Anywhere</option>
+          {withDefaultLocations(state.locations).map((l) => (
+            <option key={l.id} value={l.id}>{l.icon} {l.name}</option>
+          ))}
+        </select>
+      </label>
       <button className="btn-primary btn-block" type="submit">Add request</button>
     </form>
   )
@@ -979,13 +1327,17 @@ function StatsTab(props: {
   state: AppState
   onAddDowntime: (i: { title: string; kind: DowntimeKind; stat: StatKey }) => void
   onCompleteDowntime: (d: DowntimeItem) => void
+  onNewSeason: () => void
 }) {
-  const { state, onAddDowntime, onCompleteDowntime } = props
+  const { state, onAddDowntime, onCompleteDowntime, onNewSeason } = props
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<DowntimeKind>('book')
   const [stat, setStat] = useState<StatKey>('knowledge')
+  const [confirmSeason, setConfirmSeason] = useState(false)
   const open = state.downtime.filter((d) => !d.done)
   const done = state.downtime.filter((d) => d.done)
+  const seasonNumber = (state.seasonsCompleted ?? 0) + 1
+  const yen = state.yen ?? 0
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -998,6 +1350,10 @@ function StatsTab(props: {
     <section>
       <h2>Social stats</h2>
       <p className="hint">10 XP per rank, up to Rank 5. Normal tasks give +1 XP, hard tasks +2. Rainy indoor tasks +1.</p>
+      <div className="season-banner">
+        <strong>Season {seasonNumber}</strong> — {SEASON_INFO[seasonForDate(todayISO())].blurb}
+        {yen > 0 && <span className="yen-badge">¥{yen.toLocaleString('en-GB')}</span>}
+      </div>
       {STATS.map((s) => {
         const xp = state.xp[s.key]
         const rank = statRank(xp)
@@ -1076,6 +1432,37 @@ function StatsTab(props: {
         </div>
         <button className="btn-primary btn-block" type="submit">Add downtime</button>
       </form>
+
+      <h3>New Game+ — start a new season</h3>
+      <p className="hint">
+        Finished a season? Start the next one: every stat gets a +{NG_PLUS_HEAD_START_XP} XP head start, and the
+        season counter goes up. Nothing is reset and nothing is lost — your Confidants, tasks and targets all stay.
+        This is your choice, never automatic.
+      </p>
+      {confirmSeason ? (
+        <div className="form-card">
+          <p>
+            <strong>Start Season {seasonNumber + 1}?</strong> Every stat gains +{NG_PLUS_HEAD_START_XP} XP (up to
+            15 XP). Your ranks, Confidants and history stay exactly as they are.
+          </p>
+          <div className="form-row">
+            <button
+              className="btn-primary"
+              onClick={() => {
+                onNewSeason()
+                setConfirmSeason(false)
+              }}
+            >
+              Yes, new season
+            </button>
+            <button className="btn-ghost" onClick={() => setConfirmSeason(false)}>Not yet</button>
+          </div>
+        </div>
+      ) : (
+        <button className="btn-ghost btn-block" onClick={() => setConfirmSeason(true)}>
+          Start Season {seasonNumber + 1}
+        </button>
+      )}
     </section>
   )
 }
@@ -1084,9 +1471,10 @@ function StatsTab(props: {
 
 function ConfidantsTab(props: {
   state: AppState
+  today: string
   onAdd: (i: { name: string; arcana: string; colour: string; note: string; gates?: StatGate[] }) => void
 }) {
-  const { state, onAdd } = props
+  const { state, today, onAdd } = props
   const [name, setName] = useState('')
   const [arcana, setArcana] = useState('Fool')
   const [colour, setColour] = useState(CONFIDANT_COLOURS[0])
@@ -1121,8 +1509,14 @@ function ConfidantsTab(props: {
           const nextGate = gateForRank(c, c.rank + 1)
           const abilities = confidantAbilities(c)
           const memories = c.memories ?? []
+          const stale = isConfidantStale(c, today)
+          const daysSince = daysSinceLastSeen(c, today)
           return (
-            <div key={c.id} className="confidant-card" style={{ borderTopColor: c.colour }}>
+            <div
+              key={c.id}
+              className={`confidant-card ${stale ? 'stale' : ''}`}
+              style={{ borderTopColor: c.colour }}
+            >
               <div className="confidant-head">
                 <strong>{c.name}</strong>
                 <span className="arcana-tag" style={{ background: c.colour }}>{c.arcana}</span>
@@ -1132,6 +1526,15 @@ function ConfidantsTab(props: {
                 <div className="xp-fill" style={{ width: `${(c.points / 3) * 100}%` }} />
               </div>
               <p className="task-meta">Arcana {c.arcana} — affinity: {statLabel(affinityStat)}</p>
+              {stale && (
+                <p className="stale-note">
+                  It&apos;s been a while — reach out? {daysSince !== null ? `${daysSince} days since you last saw them. ` : ''}
+                  No rank lost, no punishment. Just a letter unsent.
+                </p>
+              )}
+              {daysSince !== null && !stale && (
+                <p className="task-meta">Last seen {daysSince === 0 ? 'today' : `${daysSince} day${daysSince === 1 ? '' : 's'} ago`}</p>
+              )}
               {nextGate && (
                 <p className="gate-note">
                   🔒 Rank {nextGate.rank} needs {statLabel(nextGate.stat)} Rank {nextGate.statRank}
@@ -1220,8 +1623,9 @@ function CalendarTab(props: {
   onSelect: (d: string) => void
   onWeather: (date: string, w: Weather) => void
   onAddDeadline: (d: { title: string; date: string; note?: string }) => void
+  onAddEvent: (d: { title: string; date: string; note?: string }) => void
 }) {
-  const { state, selectedDay, onSelect, onWeather, onAddDeadline } = props
+  const { state, selectedDay, onSelect, onWeather, onAddDeadline, onAddEvent } = props
   const [view, setView] = useState(() => {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() }
@@ -1229,6 +1633,9 @@ function CalendarTab(props: {
   const [dlTitle, setDlTitle] = useState('')
   const [dlDate, setDlDate] = useState(todayISO())
   const [dlNote, setDlNote] = useState('')
+  const [evTitle, setEvTitle] = useState('')
+  const [evDate, setEvDate] = useState(todayISO())
+  const [evNote, setEvNote] = useState('')
   const first = new Date(view.year, view.month, 1)
   const startOffset = (first.getDay() + 6) % 7 // Monday-first
   const daysInMonth = new Date(view.year, view.month + 1, 0).getDate()
@@ -1244,9 +1651,13 @@ function CalendarTab(props: {
     [selected, state.tasks],
   )
   const dayDeadlines = state.deadlines.filter((d) => d.date === selectedDay)
+  const dayEvents = (state.events ?? []).filter((e) => e.date === selectedDay)
   const upcoming = state.deadlines
     .filter((d) => daysUntil(todayISO(), d.date) >= 0)
     .sort((a, b) => a.date.localeCompare(b.date))
+  const upcomingEv = upcomingEvents(state.events ?? [], todayISO())
+  const viewSeason = seasonForDate(`${view.year}-${String(view.month + 1).padStart(2, '0')}-15`)
+  const viewSeasonInfo = SEASON_INFO[viewSeason]
 
   function shift(delta: number) {
     setView((v) => {
@@ -1263,9 +1674,20 @@ function CalendarTab(props: {
     setDlNote('')
   }
 
+  function submitEvent(e: React.FormEvent) {
+    e.preventDefault()
+    if (!evTitle.trim()) return
+    onAddEvent({ title: evTitle.trim(), date: evDate, note: evNote.trim() || undefined })
+    setEvTitle('')
+    setEvNote('')
+  }
+
   return (
     <section>
       <h2>Calendar</h2>
+      <div className="season-banner">
+        <strong>{viewSeasonInfo.label}</strong> — {viewSeasonInfo.blurb}
+      </div>
       <div className="cal-head">
         <button className="btn-ghost" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
         <strong>{monthName}</strong>
@@ -1283,6 +1705,7 @@ function CalendarTab(props: {
           const cleared = slotted > 0 && completedCount >= slotted && log!.completed.length > 0
           const isToday = iso === todayISO()
           const hasDeadline = state.deadlines.some((d) => d.date === iso)
+          const hasEvent = (state.events ?? []).some((e) => e.date === iso)
           const isRainy = log?.weather === 'rainy'
           return (
             <button
@@ -1294,6 +1717,7 @@ function CalendarTab(props: {
               {completedCount > 0 && <span className="cal-dot" aria-label={`${completedCount} tasks done`}>●</span>}
               {cleared && <span className="cal-star" aria-label="All slots cleared">★</span>}
               {hasDeadline && <span className="cal-deadline" aria-label="Deadline">◆</span>}
+              {hasEvent && <span className="cal-event" aria-label="Event">✦</span>}
               {isRainy && <span className="cal-rain" aria-label="Rainy day">☂</span>}
             </button>
           )
@@ -1304,6 +1728,9 @@ function CalendarTab(props: {
         <WeatherPicker weather={selectedWeather} onPick={(w) => onWeather(selectedDay, w)} />
         {dayDeadlines.length > 0 && (
           <p className="deadline-line">◆ Deadline today: {dayDeadlines.map((d) => d.title).join(', ')}</p>
+        )}
+        {dayEvents.length > 0 && (
+          <p className="event-line">✦ Event today: {dayEvents.map((e) => e.title).join(', ')}</p>
         )}
         {!selected || selected.completed.length === 0 ? (
           <p className="hint">Nothing completed that day. Missed days just stay empty — no punishment.</p>
@@ -1346,6 +1773,40 @@ function CalendarTab(props: {
         </div>
         <button className="btn-primary btn-block" type="submit">Add deadline</button>
       </form>
+
+      <h3>Events — days to look forward to</h3>
+      <p className="hint">
+        Not a deadline — a good day. A festival, a trip, a birthday. Plan for it like a school festival.
+      </p>
+      {upcomingEv.length === 0 && <p className="hint">No events coming up.</p>}
+      {upcomingEv.map((e) => {
+        const n = daysUntil(todayISO(), e.date)
+        return (
+          <div key={e.id} className="event-card">
+            <strong>{e.title}</strong>
+            <span className="target-date">{n === 0 ? 'Today!' : `in ${n} day${n === 1 ? '' : 's'}`}</span>
+            <span className="task-meta">{dayLabel(e.date)}{e.note ? ` — ${e.note}` : ''}</span>
+          </div>
+        )
+      })}
+      <form className="form-card" onSubmit={submitEvent}>
+        <h3>Add an event</h3>
+        <label>
+          What is it?
+          <input value={evTitle} onChange={(e) => setEvTitle(e.target.value)} placeholder="e.g. Summer festival" required />
+        </label>
+        <div className="form-row">
+          <label>
+            Date
+            <input type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} required />
+          </label>
+          <label>
+            Note (optional)
+            <input value={evNote} onChange={(e) => setEvNote(e.target.value)} placeholder="e.g. With Maya" />
+          </label>
+        </div>
+        <button className="btn-primary btn-block" type="submit">Add event</button>
+      </form>
     </section>
   )
 }
@@ -1364,12 +1825,17 @@ function VelvetTab(props: {
     setting?: TaskSetting
     recurring?: Recurrence
     fusedFrom?: string[]
+    jobId?: string
+    yen?: number
+    location?: string
   }) => void
+  onSummon: (entry: CompendiumEntry) => void
 }) {
-  const { state, onFuse } = props
+  const { state, onFuse, onSummon } = props
   const [firstId, setFirstId] = useState('')
   const [secondId, setSecondId] = useState('')
   const [fusedName, setFusedName] = useState('')
+  const [summoned, setSummoned] = useState<string | null>(null)
   const tip = useMemo(() => {
     const day = Number(todayISO().slice(-2))
     return VELVET_TIPS[day % VELVET_TIPS.length]
@@ -1380,6 +1846,7 @@ function VelvetTab(props: {
   const suggestedName =
     first && second ? `${first.title} + ${second.title}` : ''
   const fused = state.tasks.filter((t) => t.fusedFrom && t.fusedFrom.length > 0)
+  const compendium = useMemo(() => buildCompendium(state.tasks, state.days), [state.tasks, state.days])
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -1450,9 +1917,114 @@ function VelvetTab(props: {
           ))}
         </>
       )}
+
+      <h3>The Compendium</h3>
       <p className="hint">
-        The Compendium — every routine you have ever made, ready to summon again — comes later.
+        Every routine you have ever made, with how many times you finished it. Summon one again instead of
+        rebuilding it — it comes back as a fresh open request.
       </p>
+      {compendium.length === 0 && <p className="hint">Nothing in the Compendium yet. Finish a request and it will be recorded here.</p>}
+      {compendium.map((entry) => (
+        <div key={entry.key} className="task-row">
+          <div className="task-main">
+            <strong>{entry.title}</strong>
+            <span className="task-meta">
+              {entry.stats.map(statLabel).join(' + ')} · {entry.difficulty === 'hard' ? 'Hard' : 'Normal'}
+              {entry.recurring && entry.recurring !== 'none' ? ` · ${entry.recurring}` : ''}
+              {entry.completions > 0
+                ? ` · Finished ${entry.completions} time${entry.completions === 1 ? '' : 's'}`
+                : ' · Not finished yet'}
+            </span>
+          </div>
+          <button
+            className="btn-primary"
+            onClick={() => {
+              onSummon(entry)
+              setSummoned(entry.key)
+            }}
+          >
+            Summon
+          </button>
+        </div>
+      ))}
+      {summoned && (
+        <p className="hint">Summoned — the routine is back on your Mementos board as an open request.</p>
+      )}
+      <p className="hint">
+        The Compendium grows on its own. You never add to it by hand — finishing things is what fills it.
+      </p>
+    </section>
+  )
+}
+
+/* ---------------- Hideout (Later tier) ---------------- */
+
+/** The crew board: the whole Confidant team at a glance. Read-only —
+ *  no chat, no social features. Sorted so the people who need attention
+ *  come first: stale first, then closest to ranking up. */
+function HideoutTab(props: { state: AppState; today: string }) {
+  const { state, today } = props
+  const yen = state.yen ?? 0
+  const rows = state.confidants
+    .map((c) => {
+      const days = daysSinceLastSeen(c, today)
+      const stale = isConfidantStale(c, today)
+      const close = c.points >= CONFIDANT_POINTS_PER_RANK - 1 && c.rank < MAX_CONFIDANT_RANK
+      return { c, days, stale, close }
+    })
+    .sort((a, b) => {
+      if (a.stale !== b.stale) return a.stale ? -1 : 1
+      if (a.close !== b.close) return a.close ? -1 : 1
+      return (b.days ?? -1) - (a.days ?? -1)
+    })
+  const totalRanks = state.confidants.reduce((sum, c) => sum + c.rank, 0)
+  const needsAttention = rows.filter((r) => r.stale).length
+  const closeToRank = rows.filter((r) => r.close && !r.stale).length
+  const suggestion = rows[0]
+
+  return (
+    <section>
+      <h2>The Hideout</h2>
+      <p className="hint">Your crew, at a glance. No messages, no feed — just who matters, and who needs you.</p>
+
+      <div className="depth-card">
+        <strong>
+          {state.confidants.length} Confidant{state.confidants.length === 1 ? '' : 's'} · {totalRanks} ranks
+          between you
+        </strong>
+        <p className="hint">
+          {needsAttention > 0
+            ? `${needsAttention} ${needsAttention === 1 ? 'person needs' : 'people need'} a reach-out. `
+            : 'Nobody is waiting on you. '}
+          {closeToRank > 0 ? `${closeToRank} close to ranking up.` : ''}
+          {yen > 0 ? ` ¥${yen.toLocaleString('en-GB')} in the pocket.` : ''}
+        </p>
+        {suggestion && (
+          <p className="hint">
+            {suggestion.stale
+              ? `Start here: ${suggestion.c.name} — it has been ${suggestion.days ?? '?'} days. A short message is enough.`
+              : suggestion.close
+                ? `Start here: ${suggestion.c.name} — one more task with them and they rank up.`
+                : `Start here: ${suggestion.c.name} — Rank ${suggestion.c.rank}, ${suggestion.c.arcana}.`}
+          </p>
+        )}
+      </div>
+
+      {rows.length === 0 && <p className="hint">No crew yet. Add a Confidant and they will gather here.</p>}
+      {rows.map(({ c, days, stale, close }) => (
+        <div key={c.id} className={`task-row ${stale ? 'stale-row' : ''}`}>
+          <div className="task-main">
+            <strong>{c.name}</strong>
+            <span className="task-meta">
+              {c.arcana} · Rank {c.rank} · {c.points}/3 to next
+              {days === null ? ' · New — not seen yet' : days === 0 ? ' · Seen today' : ` · Seen ${days} day${days === 1 ? '' : 's'} ago`}
+            </span>
+            {stale && <span className="stale-note">It&apos;s been a while — reach out?</span>}
+            {close && !stale && <span className="gate-note">One task away from Rank {c.rank + 1}.</span>}
+          </div>
+          <span className="arcana-tag" style={{ background: c.colour }}>{c.arcana}</span>
+        </div>
+      ))}
     </section>
   )
 }
