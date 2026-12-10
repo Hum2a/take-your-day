@@ -108,10 +108,20 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          # take-your-day.humza.website lives in this Cloudflare account,
-          # so Cloudflare handles the DNS automatically. Tolerate the
-          # already-attached case; the deploy itself must not fail on it.
-          npx wrangler pages domains add take-your-day.humza.website --project-name take-your-day || echo "Custom domain add skipped (already attached or not permitted) — continuing."
+          # wrangler 4 does not expose a working `pages domains add`
+          # command, so attach the domain via the Cloudflare API directly.
+          # humza.website is in this Cloudflare account, so DNS is handled
+          # automatically. Tolerate the already-attached case.
+          resp="$(curl -sS -X POST "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/take-your-day/domains" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{"domain":"take-your-day.humza.website"}')"
+          echo "${resp}" | grep -o '"success":[a-z]*' | head -1
+          if echo "${resp}" | grep -q '"success":true'; then
+            echo "Custom domain attached."
+          else
+            echo "Custom domain add did not report success (may already be attached) — continuing."
+          fi
 
       - name: Check API health
         env:
