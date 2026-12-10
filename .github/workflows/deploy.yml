@@ -84,6 +84,17 @@ jobs:
           VITE_API_URL: ${{ steps.api_url.outputs.api_url }}
         run: npm run build
 
+      - name: Create Pages project if missing
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # First deploy: the Pages project does not exist yet and
+          # `wrangler pages deploy` does not create it. Creating an
+          # existing project fails, so tolerate that case.
+          npx wrangler pages project create take-your-day --production-branch main || echo "Pages project create failed or project already exists — continuing to deploy."
+
       - name: Deploy Pages
         uses: cloudflare/wrangler-action@v3
         with:
