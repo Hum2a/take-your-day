@@ -1,10 +1,10 @@
-// Cloudflare Pages config for the Vite frontend (the PWA).
-// Deploy with: npm run deploy:web
-//   which runs: wrangler pages deploy dist --project-name take-your-day --branch main
-// The API Worker is wrangler.worker.toml, not this file.
-// Do not set account_id. The deploy passes CLOUDFLARE_ACCOUNT_ID.
-// The frontend talks to the Worker at VITE_API_URL (baked in at build time).
-// With no VITE_API_URL it stays in local mode on localStorage (src/lib/store.ts).
+# Cloudflare Pages config for the Vite frontend (the PWA).
+# Deploy with: npm run deploy:web
+#   which runs: wrangler pages deploy dist --project-name take-your-day --branch main
+# The API Worker is wrangler.worker.toml, not this file.
+# Do not set account_id. The deploy passes CLOUDFLARE_ACCOUNT_ID.
+# The frontend talks to the Worker at VITE_API_URL (baked in at build time).
+# With no VITE_API_URL it stays in local mode on localStorage (src/lib/store.ts).
 name = "take-your-day"
 compatibility_date = "2026-12-10"
 pages_build_output_dir = "dist"
