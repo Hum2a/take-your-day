@@ -24,7 +24,10 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 # /api/* always hits Hono. Everything else is an asset, with index.html
 # for paths that are not files (the SPA has no server routes).
-run_worker_first = ["/api/*"]
+# /__scheduled is only special under `wrangler dev --test-scheduled`.
+# In production it is not a cron trigger. Listing it here lets that dev
+# request reach the Worker instead of the SPA fallback.
+run_worker_first = ["/api/*", "/__scheduled"]
 
 # Public, non-secret. Magic-link From address is on the verified Resend
 # domain humza.website. BETTER_AUTH_URL is the public origin cookies and
@@ -32,3 +35,10 @@ run_worker_first = ["/api/*"]
 [vars]
 AUTH_EMAIL_FROM = "Take Your Day <reminders@humza.website>"
 BETTER_AUTH_URL = "https://take-your-day.humza.website"
+
+# One Cron Trigger on this same Worker. Workers Free includes Cron Triggers.
+# Free-plan cron CPU time is short; waiting on Neon and Resend is not CPU.
+# The handler claims each reminder before it sends, and skips the run when
+# RESEND_API_KEY or BETTER_AUTH_SECRET is missing.
+[triggers]
+crons = ["*/15 * * * *"]

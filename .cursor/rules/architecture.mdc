@@ -12,7 +12,7 @@ alwaysApply: true
 - `src/lib/types.ts` — `AppState` and the domain types. No React, no storage.
 - `src/lib/logic.ts` — pure XP, rank, weather, gate, ability, and later-tier maths. No React, no `fetch`.
 - `src/lib/store.ts` — `localStorage` key `take-your-day:v1`, plus optional sync.
-- `server/src/app.ts` — Hono app. `server/src/index.ts` is the Worker entry and default-exports that app only. `server/src/db.ts` opens Neon. `server/src/db/schema.ts` is the Drizzle schema.
+- `server/src/app.ts` — Hono app. `server/src/index.ts` is the Worker entry: default export only, with `fetch` and `scheduled`. `server/src/db.ts` opens Neon. `server/src/db/schema.ts` is the Drizzle schema.
 - `public/sw.js`, `public/manifest.webmanifest`, `public/icons/` — PWA shell.
 - `wrangler.worker.toml` is the only Wrangler config. Worker name `take-your-day-api` serves `dist/` (Workers Static Assets, SPA fallback) and `/api/*` (Hono, `run_worker_first`). Do not add a Pages config back, and do not put a custom-domain route in the toml.
 

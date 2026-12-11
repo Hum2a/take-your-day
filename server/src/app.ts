@@ -14,6 +14,15 @@ import { AuthStoreError, authPublicConfig, handleAuth, resetAuthForTests, type A
 import { FIXED_USER_ID } from './claim.ts'
 import { getDb } from './db.ts'
 import { userState } from './db/schema.ts'
+import {
+  handleGetSettings,
+  handleListReminders,
+  handlePutReminder,
+  handlePutSettings,
+  handleTestReminder,
+  handleUnsubscribe,
+} from './reminders.ts'
+import { resetReminderMemory } from './reminder-store.ts'
 import { readMemoryState, resetMemoryStates, seedLegacyMemoryState, writeMemoryState } from './state-store.ts'
 
 export type { AuthBindings }
@@ -37,6 +46,7 @@ const EXACT_APP_HOSTS = new Set([
 export function resetMemoryState(): void {
   resetMemoryStates()
   resetAuthForTests()
+  resetReminderMemory()
 }
 
 function databaseUrl(env: Bindings | undefined): string | undefined {
@@ -210,6 +220,43 @@ app.put('/api/state', async (c) => {
   } catch {
     return c.json({ error: 'database unreachable' }, 503)
   }
+})
+
+app.get('/api/notification-settings', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+  return handleGetSettings(c.env, user)
+})
+
+app.put('/api/notification-settings', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+  const body: unknown = await c.req.json().catch(() => null)
+  return handlePutSettings(c.env, user, body)
+})
+
+app.get('/api/reminders/unsubscribe', async (c) => {
+  return handleUnsubscribe(c.env, c.req.query('token') ?? '')
+})
+
+app.get('/api/reminders', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+  return handleListReminders(c.env, user)
+})
+
+app.put('/api/reminders/:kind/:id', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+  const body: unknown = await c.req.json().catch(() => null)
+  return handlePutReminder(c.env, user, c.req.param('kind'), c.req.param('id'), body)
+})
+
+app.post('/api/reminders/test', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+  const body: unknown = await c.req.json().catch(() => null)
+  return handleTestReminder(c.env, user, body)
 })
 
 export default app

@@ -103,6 +103,7 @@ jobs:
             # A missing secret is fine. Do not print the value (there isn't one).
             npx wrangler secret delete "$name" -c wrangler.worker.toml || echo "::warning::Could not delete ${name}."
           }
+          # RESEND_API_KEY sends magic links and per-item reminders.
           for name in DATABASE_URL BETTER_AUTH_SECRET RESEND_API_KEY OWNER_EMAIL; do
             put_secret "$name" "${!name}"
           done

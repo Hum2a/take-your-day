@@ -73,6 +73,22 @@ export function resetAuthForTests(): void {
   }
 }
 
+/** Accounts in the in-memory auth stub. Empty when the Worker has a database. */
+export function listMemoryAuthUsers(): { id: string; email: string }[] {
+  const rows = memoryDb.user
+  if (!Array.isArray(rows)) return []
+  const users: { id: string; email: string }[] = []
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const id = (row as { id?: unknown }).id
+    const email = (row as { email?: unknown }).email
+    if (typeof id === 'string' && id && typeof email === 'string' && email) {
+      users.push({ id, email })
+    }
+  }
+  return users
+}
+
 function trimmed(value: string | undefined): string | undefined {
   if (typeof value !== 'string') return undefined
   const next = value.trim()

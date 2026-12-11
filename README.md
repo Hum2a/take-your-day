@@ -117,11 +117,11 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 
 | Piece | Status |
 |---|---|
-| Hono API (`server/src/index.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way, including the v1 fields. |
-| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one Better Auth user. `"user".id` is `text` (not uuid). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql`, `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`. |
+| Hono API (`server/src/app.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`, plus the reminder routes in **Reminders** below. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way, including the v1 fields. |
+| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one Better Auth user. `"user".id` is `text` (not uuid). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables. Reminder tables `notification_settings`, `item_reminders`, and `sent_reminders` are written. SQL: `0001_init.sql`, `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`, `0005_reminders.sql`. |
 | Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
 | Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
-| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*"]`. SPA paths that are not files return `index.html`. Live: https://take-your-day.humza.website. workers.dev: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted. |
+| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*"]`. SPA paths that are not files return `index.html`. A Cron Trigger `*/15 * * * *` on that same Worker runs reminder delivery. Live: https://take-your-day.humza.website. workers.dev: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted. |
 | Frontend sync (`src/lib/store.ts`) | Production with `VITE_API_URL` unset uses same-origin `/api`. A set `VITE_API_URL` is an absolute origin. Health check as described above. |
 
 ## Sign-in
@@ -138,13 +138,27 @@ Google OAuth redirect URI: `https://take-your-day.humza.website/api/auth/callbac
 
 CORS allows `https://take-your-day.pages.dev` and its subdomains (harmless; Pages no longer serves the app), `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost, with credentials. Same-origin `/api` does not need CORS. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins. Do not reflect an arbitrary `Origin`. Cookies stay SameSite=Lax.
 
+## Reminders
+
+Nothing is emailed until two switches are on. `emailEnabled` on `notification_settings` defaults to **false**. Each task and each deadline defaults to reminder `off`. Opting an item in does not send if the master switch is still off. Defaulting the master switch to true would send as soon as the first item was opted in, so the default stays false.
+
+There is no reminder picker in the app yet. Turtwig owns that UI. The HTTP contract, with request and response examples, is in `AGENTS.md`.
+
+The Worker cron is `*/15 * * * *` in `wrangler.worker.toml` (`[triggers]`). `scheduled` lives next to `fetch` in `server/src/index.ts`. `run_worker_first` includes `/__scheduled` so `wrangler dev --test-scheduled` can reach the Worker. That path is not a public API. It sends through the same Resend helper and the same `RESEND_API_KEY` as magic links, from `Take Your Day <reminders@humza.website>`. The Deploy workflow already puts that secret on the Worker. Unsubscribe links are HMAC-SHA256 with the existing `BETTER_AUTH_SECRET`. There is no new secret.
+
+`email` on the settings defaults to the account address when it is null. `timezone` is an IANA name the client should send on the first save (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Only the `OWNER_EMAIL` account falls back to `Europe/London` when timezone was never saved. Anyone else is skipped until they save one. Morning time defaults to `08:00` and evening time to `20:00`, local to that zone.
+
+A task's due day is the earliest slot day on or after the user's local today. `addTask` stamps `task.date` with the creation day, and Tomorrow's planner only fills a future slot, so the slot day wins. With no slot, `task.date` is the due day. A deadline uses `deadline.date`. `morning-of` sends at or after the morning time on that day, and not on a later day. `night-before` sends at or after the evening time on the previous local day, and not once the due day has started. One email per item. The `sent_reminders` primary key is claimed with `INSERT ... ON CONFLICT DO NOTHING` before Resend is called.
+
+`0005_reminders.sql` creates the three reminder tables. It runs after `0004_auth.sql`. Actions → **Migrate** picks it up by filename. Do not run it from a cloud agent unless asked.
+
 ## Migrations
 
-SQL files live in `server/src/db/migrations/`. Name the next file with the next number and a short description, for example `0005_short_name.sql`. The runner applies `*.sql` in filename order. Don't edit a file after it has been applied.
+SQL files live in `server/src/db/migrations/`. Name the next file with the next number and a short description, for example `0006_short_name.sql`. The runner applies `*.sql` in filename order. Don't edit a file after it has been applied.
 
 `npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) if needed. Each new file runs in one transaction with the insert that records it. A file already recorded is skipped. The log says `applied <file>` or `skipped <file>`. The connection string is not printed.
 
-`0001_init.sql` is already on the live database. It uses `CREATE TABLE IF NOT EXISTS`, so the first tracked run applies it again, records it, then continues with `0002_v1.sql`, `0003_later.sql`, and `0004_auth.sql`. Those files only add columns and tables with `IF NOT EXISTS`. `0004_auth.sql` does not drop or rewrite the legacy `user_state` row.
+`0001_init.sql` is already on the live database. It uses `CREATE TABLE IF NOT EXISTS`, so the first tracked run applies it again, records it, then continues with `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`, and `0005_reminders.sql`. Those files only add columns and tables with `IF NOT EXISTS`. `0004_auth.sql` does not drop or rewrite the legacy `user_state` row. `0005_reminders.sql` does not either.
 
 From GitHub: Actions → **Migrate** → **Run workflow**. That uses the `DATABASE_URL` repository secret. The workflow is dispatch-only, and a second run waits instead of overlapping.
 
@@ -180,7 +194,7 @@ The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**
 
 1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` are set. Do not recreate them with a guessed value. `RESEND_API_KEY` is already set. Google secrets are optional.
 2. Actions → **Deploy** → **Run workflow** on the branch to ship. Input `attach_domain` defaults to true.
-3. The job checks the required repository secrets, sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set; if neither Google secret is set it deletes any previous Google bindings), then `wrangler deploy -c wrangler.worker.toml`. Values are not echoed. A missing required secret stops the job before that deploy.
+3. The job checks the required repository secrets, sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set; if neither Google secret is set it deletes any previous Google bindings), then `wrangler deploy -c wrangler.worker.toml` (static assets, the API, and the reminder cron). Values are not echoed. A missing required secret stops the job before that deploy. `RESEND_API_KEY` sends magic links and per-item reminders.
 4. If `attach_domain` is true, it looks up the zone `humza.website` and `PUT`s `take-your-day.humza.website` onto Worker `take-your-day-api`. If that fails because the hostname is still on Pages, the log prints the API error as a warning and the job continues. workers.dev still serves the app. There is no `routes` custom domain in the toml, because a failed attach there would fail `wrangler deploy`.
 5. Smoke checks hit the workers.dev URL: `/api/health` must report `ok: true` and `database: "neon"`, `/` and `/mementos` return the app HTML, `/manifest.webmanifest` and `/sw.js` return 200, and unauthenticated `GET` and `PUT /api/state` return 401. The script does not write state. When the domain attach succeeded, the same checks run against https://take-your-day.humza.website if it resolves; a DNS or certificate failure there is a warning, not a failed job.
 
@@ -229,13 +243,16 @@ take-your-day/
       store.ts                # localStorage + optional API sync
   server/
     src/app.ts                # Hono API (Neon when DATABASE_URL is bound, else stub)
-    src/index.ts              # Worker entry. Default export only.
+    src/index.ts              # Worker entry. fetch and scheduled only.
+    src/reminders.ts          # Due times, email copy, cron, reminder routes
+    src/reminder-store.ts     # notification_settings, item_reminders, sent_reminders
     src/db.ts                 # getDb() — Neon HTTP driver
     src/db/schema.ts          # Drizzle schema (MVP + v1 + later-tier tables)
     src/db/migrations/0001_init.sql
     src/db/migrations/0002_v1.sql
     src/db/migrations/0003_later.sql  # later-tier fields/tables — apply after 0002
     src/db/migrations/0004_auth.sql   # Better Auth tables. Does not rewrite user_state.
+    src/db/migrations/0005_reminders.sql  # notification_settings, item_reminders, sent_reminders
     src/auth.ts               # Better Auth (magic link, optional Google)
     src/email.ts              # Resend HTTP helper
     src/claim.ts              # OWNER_EMAIL legacy row claim
