@@ -5,11 +5,13 @@ import {
   applyConfidantPointsWithGates,
   arcanaStat,
   buildCompendium,
+  clampStep,
   captureConfidantDelete,
   captureTargetDelete,
   captureTaskDelete,
   confidantAbilities,
   confidantPointsFor,
+  dateQuickOptions,
   dayFraming,
   daysSinceLastSeen,
   deleteConfidantFromState,
@@ -38,6 +40,7 @@ import {
   restoreTaskFromState,
   rolloverRecurring,
   sampleDay,
+  takenArcana,
   seasonForDate,
   slotLabel,
   statRank,
@@ -731,5 +734,32 @@ describe('adult life: life stages and workdays', () => {
     expect(dayOff.slots).not.toEqual(workday.slots) // original stat-spread order wins
     const unset = fillMyDay(s, '2026-12-11', 'sunny')
     expect(unset.slots).toEqual(dayOff.slots)
+  })
+})
+
+describe('picker helpers', () => {
+  it('builds quick date chips relative to today', () => {
+    expect(dateQuickOptions('2026-12-11')).toEqual([
+      { key: 'today', label: 'Today', date: '2026-12-11' },
+      { key: 'tomorrow', label: 'Tomorrow', date: '2026-12-12' },
+      { key: 'plus-3', label: '+3 days', date: '2026-12-14' },
+      { key: 'plus-7', label: '+7 days', date: '2026-12-18' },
+    ])
+    // Month boundary rolls over instead of producing a 32nd.
+    expect(dateQuickOptions('2026-12-30')[3].date).toBe('2027-01-06')
+  })
+
+  it('lists taken Arcana once each, in Confidant order', () => {
+    expect(takenArcana([])).toEqual([])
+    expect(
+      takenArcana([{ arcana: 'Lovers' }, { arcana: 'Fool' }, { arcana: 'Lovers' }]),
+    ).toEqual(['Lovers', 'Fool'])
+  })
+
+  it('clamps stepper taps to the rank bounds', () => {
+    expect(clampStep(4, 2, 10, 1)).toBe(5)
+    expect(clampStep(10, 2, 10, 1)).toBe(10)
+    expect(clampStep(2, 2, 10, -1)).toBe(2)
+    expect(clampStep(3, 2, 5, -1)).toBe(2)
   })
 })

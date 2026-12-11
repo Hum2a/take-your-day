@@ -55,6 +55,7 @@ import {
   sampleDay,
   seasonForDate,
   slotLabel,
+  takenArcana,
   statRank,
   TARGET_CLEAR_XP,
   targetIsComplete,
@@ -139,6 +140,7 @@ import {
   RankUpBurst,
 } from './components/persona/Persona'
 import { ToastStack, type Toast } from './components/Toast'
+import { ChipPicker, DatePicker, StepperPicker, TogglePicker, type PickerOption } from './components/Pickers'
 
 type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet' | 'hideout'
 
@@ -177,6 +179,62 @@ function dayLabel(iso: string): string {
 
 function statLabel(key: StatKey): string {
   return STATS.find((s) => s.key === key)?.label ?? key
+}
+
+/* Picker option builders — every choice field draws from these so the
+ * same stat / slot / Confidant / spot looks identical wherever it is
+ * picked. Values are unchanged from the old native dropdowns. */
+const STAT_ACCENTS: Record<StatKey, string> = {
+  knowledge: '#1f6fff',
+  guts: '#e60012',
+  charm: '#ff4fa3',
+  kindness: '#1fae5f',
+  proficiency: '#ff7a00',
+}
+
+function statOptions(withBlurb = false): PickerOption<StatKey>[] {
+  return STATS.map((s) => ({
+    value: s.key,
+    label: s.label,
+    sub: withBlurb ? s.blurb : undefined,
+    accent: STAT_ACCENTS[s.key],
+  }))
+}
+
+function slotOptions(lifeStage?: LifeStage): PickerOption<Slot>[] {
+  return SLOTS.map((s) => ({ value: s.key, label: slotLabel(s.key, lifeStage) }))
+}
+
+function confidantOptions(confidants: Confidant[]): PickerOption<string>[] {
+  return [
+    { value: '', label: 'No one', sub: 'Solo request — no bond points' },
+    ...confidants.map((c) => ({
+      value: c.id,
+      label: c.name,
+      sub: `${c.arcana} · Rank ${c.rank} · ${c.points}/3 to next`,
+      accent: c.colour,
+    })),
+  ]
+}
+
+function locationOptions(locations: Location[]): PickerOption<string>[] {
+  return [
+    { value: '', label: 'Anywhere', sub: 'No particular spot' },
+    ...locations.map((l) => ({ value: l.id, label: l.name, icon: l.icon, sub: l.blurb })),
+  ]
+}
+
+function requestOptions(tasks: Task[], emptyLabel: string): PickerOption<string>[] {
+  return [
+    { value: '', label: emptyLabel },
+    ...tasks.map((t) => ({
+      value: t.id,
+      label: t.title,
+      sub: `${t.stats.map(statLabel).join(' + ')}${t.difficulty === 'hard' ? ' · Hard' : ''}${
+        t.recurring && t.recurring !== 'none' ? ` · ${t.recurring}` : ''
+      }`,
+    })),
+  ]
 }
 
 export default function App() {
@@ -1201,7 +1259,7 @@ export default function App() {
           aria-label={soundOn ? 'Turn sound off' : 'Turn sound on'}
           title={soundOn ? 'Sound on — tap to mute' : 'Sound off — tap to unmute'}
         >
-          {soundOn ? '♪ Sound' : '♪ Muted'}
+          {soundOn ? '★ ♪ Sound' : '☆ ♪ Muted'}
         </button>
         {session && pushEnabled && lastPushOk === false ? (
           <button
@@ -1693,23 +1751,18 @@ function SettingsSection(props: {
           Frames the day around real life — slot names, sample tasks, adult-life templates and how Fill my
           day shapes a workday. Nothing else changes.
         </p>
-        <label>
-          Life stage
-          <select
-            value={lifeStage ?? ''}
-            onChange={(e) => {
-              if (e.target.value) onLifeStage(e.target.value as LifeStage)
-            }}
-          >
-            <option value="">Not set — Morning / Afternoon / Evening</option>
-            {LIFE_STAGES.map((stage) => (
-              <option key={stage.key} value={stage.key}>
-                {stage.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {lifeStage && <p className="hint">{LIFE_STAGES.find((x) => x.key === lifeStage)?.blurb}</p>}
+        <ChipPicker
+          label="Life stage"
+          layout="cards"
+          value={lifeStage ?? ''}
+          onChange={(value) => {
+            if (value) onLifeStage(value as LifeStage)
+          }}
+          options={[
+            { value: '', label: 'Not set', sub: 'Morning / Afternoon / Evening' },
+            ...LIFE_STAGES.map((stage) => ({ value: stage.key, label: stage.label, sub: stage.blurb })),
+          ]}
+        />
 
         <h3>Workdays</h3>
         <p className="hint">
@@ -1729,10 +1782,11 @@ function SettingsSection(props: {
             <button
               key={day}
               type="button"
-              className={`workday-btn ${workdays.includes(day as number) ? 'active' : ''}`}
+              className={`workday-btn picker-workday ${workdays.includes(day as number) ? 'active' : ''}`}
               aria-pressed={workdays.includes(day as number)}
               onClick={() => onToggleWorkday(day as number)}
             >
+              <span aria-hidden="true">{workdays.includes(day as number) ? '★ ' : '☆ '}</span>
               {label}
             </button>
           ))}
@@ -1740,9 +1794,12 @@ function SettingsSection(props: {
 
         <h3>Sound</h3>
         <p className="hint">Original synthesized sounds — no game audio, no files.</p>
-        <button className="btn-primary btn-block" onClick={onToggleSound} aria-pressed={soundOn}>
-          {soundOn ? '♪ Sound on — tap to mute' : '♪ Sound off — tap to unmute'}
-        </button>
+        <TogglePicker
+          label="♪ Sound"
+          sub={soundOn ? 'Original synthesized sounds are on' : 'Muted — tap to turn them back on'}
+          checked={soundOn}
+          onChange={onToggleSound}
+        />
 
         <h3>Theme</h3>
         <p>
@@ -1822,19 +1879,13 @@ function SettingsSection(props: {
 function WeatherPicker(props: { weather: Weather; onPick: (w: Weather) => void }) {
   const { weather, onPick } = props
   return (
-    <div className="weather-row" role="group" aria-label="Today's weather">
-      {WEATHERS.map((w) => (
-        <button
-          key={w.key}
-          className={`weather-btn ${weather === w.key ? 'active' : ''}`}
-          onClick={() => onPick(w.key)}
-          title={w.blurb}
-        >
-          {w.icon} {w.label}
-        </button>
-      ))}
-      <span className="weather-blurb">{WEATHERS.find((w) => w.key === weather)?.blurb}</span>
-    </div>
+    <ChipPicker
+      label="Weather"
+      value={weather}
+      onChange={onPick}
+      hint={<p className="weather-blurb">{WEATHERS.find((w) => w.key === weather)?.blurb}</p>}
+      options={WEATHERS.map((w) => ({ value: w.key, label: w.label, icon: w.icon }))}
+    />
   )
 }
 
@@ -1983,17 +2034,20 @@ function TodayTab(props: {
         return (
           <div key={slot.key} className="slot-card tomorrow-slot">
             <div className="slot-label">{slotLabel(slot.key, state.lifeStage)}</div>
-            <select
+            <ChipPicker
+              label={`Tomorrow — ${slotLabel(slot.key, state.lifeStage)}`}
+              layout="cards"
+              scrollable
               value={taskId ?? ''}
-              onChange={(e) => onPlanTomorrow(slot.key, e.target.value)}
-              aria-label={`Tomorrow ${slotLabel(slot.key, state.lifeStage)}`}
-            >
-              <option value="">Nothing planned</option>
-              {openTasks.map((t) => (
-                <option key={t.id} value={t.id}>{t.title}</option>
-              ))}
-            </select>
-            {task && <p className="slot-planned">Planned: {task.title}</p>}
+              onChange={(value) => onPlanTomorrow(slot.key, value)}
+              hint={
+                openTasks.length === 0 ? (
+                  <p className="picker-empty">No open requests to plan. Add one below and it will appear here.</p>
+                ) : undefined
+              }
+              options={requestOptions(openTasks, 'Nothing planned')}
+            />
+            {task && <p className="slot-planned">★ Planned: {task.title}</p>}
           </div>
         )
       })}
@@ -2040,16 +2094,12 @@ function JobRow(props: { job: Job; log: DayLog; lifeStage?: LifeStage; onSchedul
           {job.workplace} · ¥{job.yenPerShift} {nineToFive ? 'pay per workday' : 'per shift'} · {job.stats.map(statLabel).join(' + ')} +1 XP each
         </span>
       </div>
-      <select
+      <ChipPicker
+        label={`${nineToFive ? 'Workday' : 'Shift'} slot for ${job.title}`}
         value={slot}
-        onChange={(e) => setSlot(e.target.value as Slot)}
-        aria-label={`${nineToFive ? 'Workday' : 'Shift'} slot for ${job.title}`}
-        className="shift-slot-select"
-      >
-        {SLOTS.map((s) => (
-          <option key={s.key} value={s.key}>{slotLabel(s.key, lifeStage)}</option>
-        ))}
-      </select>
+        onChange={setSlot}
+        options={slotOptions(lifeStage)}
+      />
       <div className="task-actions">
         <button className="btn-primary btn-small" onClick={() => onScheduleShift(job, slot)}>{nineToFive ? 'Log workday' : 'Work a shift'}</button>
         {onDelete && (
@@ -2105,20 +2155,20 @@ function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenP
           required
         />
       </label>
-      <div className="form-row">
-        <label>
-          {nineToFive ? 'Pay per workday (¥)' : 'Yen per shift'}
-          <input type="number" min="0" value={yen} onChange={(e) => setYen(e.target.value)} required />
-        </label>
-        <label>
-          Trains
-          <select value={stat} onChange={(e) => setStat(e.target.value as StatKey)}>
-            {STATS.map((s) => (
-              <option key={s.key} value={s.key}>{s.label}</option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <ChipPicker
+        label={nineToFive ? 'Pay per workday' : 'Yen per shift'}
+        value={yen}
+        onChange={setYen}
+        options={['0', '500', '1000', '2000', '5000'].map((amount) => ({
+          value: amount,
+          label: `¥${Number(amount).toLocaleString('en-GB')}`,
+        }))}
+      />
+      <label>
+        Exact amount (¥)
+        <input type="number" min="0" value={yen} onChange={(e) => setYen(e.target.value)} required />
+      </label>
+      <ChipPicker label="Trains" value={stat} onChange={setStat} options={statOptions()} />
       <button className="btn-primary btn-block" type="submit">{nineToFive ? 'Add work' : 'Add job'}</button>
     </form>
   )
@@ -2185,18 +2235,24 @@ function MementosTab(props: {
       <h3>Local spots</h3>
       <p className="hint">Tap a spot to see only the things you can do there.</p>
       <div className="spot-row" role="group" aria-label="Filter by spot">
-        <button className={`spot-chip ${spotFilter === null ? 'active' : ''}`} onClick={() => changeSpotFilter(null)}>
-          All places
+        <button
+          className={`spot-chip picker-filter-chip ${spotFilter === null ? 'active' : ''}`}
+          aria-pressed={spotFilter === null}
+          onClick={() => changeSpotFilter(null)}
+        >
+          <span aria-hidden="true">{spotFilter === null ? '★ ' : '☆ '}</span>All places
         </button>
         {locations.map((l) => {
           const isDefault = DEFAULT_LOCATIONS.some((d) => d.id === l.id)
           return (
             <span key={l.id} className="spot-chip-wrap">
               <button
-                className={`spot-chip ${spotFilter === l.id ? 'active' : ''}`}
+                className={`spot-chip picker-filter-chip ${spotFilter === l.id ? 'active' : ''}`}
+                aria-pressed={spotFilter === l.id}
                 onClick={() => changeSpotFilter(spotFilter === l.id ? null : l.id)}
                 title={l.blurb}
               >
+                <span aria-hidden="true">{spotFilter === l.id ? '★ ' : '☆ '}</span>
                 {l.icon} {l.name}
               </button>
               {!isDefault && (
@@ -2234,11 +2290,16 @@ function MementosTab(props: {
           placeholder="Add a spot — e.g. Beach"
           aria-label="New spot name"
         />
-        <select value={newSpotIcon} onChange={(e) => setNewSpotIcon(e.target.value)} aria-label="Spot icon">
-          {['📍', '🏋', '📚', '☕', '🌳', '🏠', '🏖', '🏪', '🎵', '🚲'].map((i) => (
-            <option key={i} value={i}>{i}</option>
-          ))}
-        </select>
+        <ChipPicker
+          label="Spot icon"
+          layout="grid"
+          value={newSpotIcon}
+          onChange={setNewSpotIcon}
+          options={['📍', '🏋', '📚', '☕', '🌳', '🏠', '🏖', '🏪', '🎵', '🚲'].map((i) => ({
+            value: i,
+            label: i,
+          }))}
+        />
         <button className="btn-ghost" type="submit">Add spot</button>
       </form>
 
@@ -2312,10 +2373,16 @@ function MementosTab(props: {
               Reward: +{TARGET_CLEAR_XP} {statLabel(target.rewardStat)} XP · {doneCount}/{steps.length} steps
             </p>
             {steps.map((s) => (
-              <label key={s.id} className="step-row">
-                <input type="checkbox" checked={s.done} onChange={() => onToggleStep(s)} />
+              <button
+                key={s.id}
+                type="button"
+                className={`step-row picker-step-row ${s.done ? 'done' : ''}`}
+                aria-pressed={s.done}
+                onClick={() => onToggleStep(s)}
+              >
+                <span className="picker-star" aria-hidden="true">{s.done ? '★' : '☆'}</span>
                 <span className={s.done ? 'step-done' : ''}>{s.title}</span>
-              </label>
+              </button>
             ))}
           </div>
         )
@@ -2371,20 +2438,8 @@ function AddTargetForm(props: { onAdd: (i: { title: string; date: string; reward
         Target — the big goal
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Finish the portfolio" required />
       </label>
-      <div className="form-row">
-        <label>
-          Steal its heart by
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-        </label>
-        <label>
-          Reward stat
-          <select value={rewardStat} onChange={(e) => setRewardStat(e.target.value as StatKey)}>
-            {STATS.map((s) => (
-              <option key={s.key} value={s.key}>{s.label}</option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <DatePicker label="Steal its heart by" value={date} onChange={setDate} required />
+      <ChipPicker label="Reward stat" value={rewardStat} onChange={setRewardStat} options={statOptions()} />
       <label>
         Steps — one per line
         <textarea
@@ -2528,74 +2583,79 @@ function AddTaskForm(props: {
         What needs doing?
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Go for a run" required />
       </label>
-      <label>
-        Trains
-        <select value={stat} onChange={(e) => setStat(e.target.value as StatKey)}>
-          {STATS.map((s) => (
-            <option key={s.key} value={s.key}>{s.label}</option>
-          ))}
-        </select>
-      </label>
+      <ChipPicker label="Trains" value={stat} onChange={setStat} options={statOptions()} />
       {expanded ? (
         <>
-          <div className="form-row">
-            <label>
-              Difficulty
-              <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>
-                <option value="normal">Normal (+1 XP)</option>
-                <option value="hard">Hard (+2 XP)</option>
-              </select>
-            </label>
-            <label>
-              Where?
-              <select value={setting} onChange={(e) => setSetting(e.target.value as TaskSetting)}>
-                <option value="any">Anywhere</option>
-                <option value="indoor">Indoors (+1 XP in the rain)</option>
-                <option value="outdoor">Outdoors (rained off in the rain)</option>
-              </select>
-            </label>
-          </div>
-          <div className="form-row">
-            <label>
-              Time slot
-              <select value={slot} onChange={(e) => setSlot(e.target.value)} disabled={freeAction}>
-                <option value="">No slot</option>
-                {SLOTS.map((s) => (
-                  <option key={s.key} value={s.key}>{slotLabel(s.key, state.lifeStage)}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Repeats
-              <select value={recurring} onChange={(e) => setRecurring(e.target.value as Recurrence)}>
-                <option value="none">One-off</option>
-                <option value="daily">Daily (Mementos)</option>
-                <option value="weekly">Weekly (Mementos)</option>
-              </select>
-            </label>
-          </div>
-          <label className="check-row">
-            <input type="checkbox" checked={freeAction} onChange={(e) => setFreeAction(e.target.checked)} />
-            Free action — quick, doesn&apos;t use a time slot
-          </label>
-          <label>
-            With a Confidant (optional)
-            <select value={confidantId} onChange={(e) => setConfidantId(e.target.value)}>
-              <option value="">No one</option>
-              {state.confidants.map((c) => (
-                <option key={c.id} value={c.id}>{c.name} — {c.arcana}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Where? (local spot, optional)
-            <select value={location} onChange={(e) => setLocation(e.target.value)}>
-              <option value="">Anywhere</option>
-              {withDefaultLocations(state.locations).map((l) => (
-                <option key={l.id} value={l.id}>{l.icon} {l.name}</option>
-              ))}
-            </select>
-          </label>
+          <ChipPicker
+            label="Difficulty"
+            value={difficulty}
+            onChange={setDifficulty}
+            options={[
+              { value: 'normal', label: 'Normal', sub: '+1 XP' },
+              { value: 'hard', label: 'Hard', sub: '+2 XP — the scary one' },
+            ]}
+          />
+          <ChipPicker
+            label="Where?"
+            value={setting}
+            onChange={setSetting}
+            options={[
+              { value: 'any', label: 'Anywhere' },
+              { value: 'indoor', label: 'Indoors', sub: '+1 XP in the rain' },
+              { value: 'outdoor', label: 'Outdoors', sub: 'Rained off in the rain' },
+            ]}
+          />
+          <ChipPicker
+            label="Time slot"
+            layout="cards"
+            value={slot}
+            onChange={setSlot}
+            disabled={freeAction}
+            hint={freeAction ? <p className="hint">Free actions never use a slot.</p> : undefined}
+            options={[
+              { value: '', label: 'No slot', sub: 'Sits in Open requests until you slot it' },
+              ...slotOptions(state.lifeStage),
+            ]}
+          />
+          <ChipPicker
+            label="Repeats"
+            value={recurring}
+            onChange={setRecurring}
+            options={[
+              { value: 'none', label: 'One-off' },
+              { value: 'daily', label: 'Daily', sub: 'Mementos depths' },
+              { value: 'weekly', label: 'Weekly', sub: 'Mementos depths' },
+            ]}
+          />
+          <TogglePicker
+            label="Free action"
+            sub="Quick — doesn’t use a time slot"
+            checked={freeAction}
+            onChange={setFreeAction}
+          />
+          <ChipPicker
+            label="With a Confidant (optional)"
+            layout="cards"
+            scrollable
+            value={confidantId}
+            onChange={setConfidantId}
+            hint={
+              state.confidants.length === 0 ? (
+                <p className="picker-empty">
+                  No Confidants yet — add one in the Confidants tab and they will appear here as a card.
+                </p>
+              ) : undefined
+            }
+            options={confidantOptions(state.confidants)}
+          />
+          <ChipPicker
+            label="Where? (local spot, optional)"
+            layout="cards"
+            scrollable
+            value={location}
+            onChange={setLocation}
+            options={locationOptions(withDefaultLocations(state.locations))}
+          />
           <button className="btn-primary btn-block" type="submit">Add request</button>
           <button className="btn-ghost btn-block" type="button" onClick={() => setExpanded(false)}>
             Fewer options
@@ -2685,6 +2745,7 @@ function StatsTab(props: {
             <button
               key={d.date}
               className={`chart-col ${selectedBar === d.date ? 'selected' : ''}`}
+              aria-pressed={selectedBar === d.date}
               onClick={() => setSelectedBar(selectedBar === d.date ? null : d.date)}
               aria-label={`${dayLabel(d.date)} — ${d.xp} XP, ${d.tasks} task${d.tasks === 1 ? '' : 's'}`}
             >
@@ -2757,24 +2818,17 @@ function StatsTab(props: {
           What is it?
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. The Name of the Wind" required />
         </label>
-        <div className="form-row">
-          <label>
-            Kind
-            <select value={kind} onChange={(e) => setKind(e.target.value as DowntimeKind)}>
-              <option value="book">Book</option>
-              <option value="film">Film / show</option>
-              <option value="place">Place to go</option>
-            </select>
-          </label>
-          <label>
-            Trains
-            <select value={stat} onChange={(e) => setStat(e.target.value as StatKey)}>
-              {STATS.map((s) => (
-                <option key={s.key} value={s.key}>{s.label}</option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <ChipPicker
+          label="Kind"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: 'book', label: 'Book', icon: '📖' },
+            { value: 'film', label: 'Film / show', icon: '🎬' },
+            { value: 'place', label: 'Place to go', icon: '📍' },
+          ]}
+        />
+        <ChipPicker label="Trains" value={stat} onChange={setStat} options={statOptions()} />
         <button className="btn-primary btn-block" type="submit">Add downtime</button>
       </form>
 
@@ -2923,15 +2977,24 @@ function ConfidantsTab(props: {
           Name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Maya" required />
         </label>
-        <div className="form-row">
-          <label>
-            Arcana
-            <select value={arcana} onChange={(e) => setArcana(e.target.value)}>
-              {ARCANAS.map((a) => (
-                <option key={a} value={a}>{a}</option>
-              ))}
-            </select>
-          </label>
+        <ChipPicker
+          label="Arcana"
+          layout="grid"
+          value={arcana}
+          onChange={setArcana}
+          hint={
+            <p className="hint">
+              ★ {arcana} — affinity: {statLabel(arcanaStat(arcana))}. Taken Arcana are marked, but you can
+              still pick one.
+            </p>
+          }
+          options={ARCANAS.map((a) => ({
+            value: a,
+            label: a,
+            badge: takenArcana(state.confidants).includes(a) ? 'Taken' : undefined,
+          }))}
+        />
+        <div>
           <label>
             Colour
             <span className="swatch-row" role="group" aria-label="Confidant colour">
@@ -2944,7 +3007,10 @@ function ConfidantsTab(props: {
                   onClick={() => setColour(col)}
                   aria-label={`Colour ${col}`}
                   aria-pressed={colour === col}
-                />
+                  title={colour === col ? 'Selected colour' : 'Pick this colour'}
+                >
+                  {colour === col ? '★' : ''}
+                </button>
               ))}
               <input
                 type="color"
@@ -2968,32 +3034,33 @@ function ConfidantsTab(props: {
             {statRank(state.xp[gateStat as StatKey]) >= Number(gateStatRank) ? ' — already met ✓' : ' — not yet'}.
           </p>
         )}
+        <ChipPicker
+          label="Needs stat"
+          value={gateStat}
+          onChange={setGateStat}
+          options={[
+            { value: '', label: 'No gate', sub: 'Ranks up on bond points alone' },
+            ...statOptions(),
+          ]}
+        />
         <div className="form-row">
-          <label>
-            Rank that needs it
-            <select value={gateRank} onChange={(e) => setGateRank(e.target.value)}>
-              {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => (
-                <option key={r} value={r}>Rank {r}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Needs stat
-            <select value={gateStat} onChange={(e) => setGateStat(e.target.value)}>
-              <option value="">No gate</option>
-              {STATS.map((s) => (
-                <option key={s.key} value={s.key}>{s.label}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            At rank
-            <select value={gateStatRank} onChange={(e) => setGateStatRank(e.target.value)} disabled={!gateStat}>
-              {[2, 3, 4, 5].map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
-            </select>
-          </label>
+          <StepperPicker
+            label="Rank that needs it"
+            value={Number(gateRank)}
+            min={2}
+            max={10}
+            format={(r) => `Rank ${r}`}
+            onChange={(r) => setGateRank(String(r))}
+          />
+          <StepperPicker
+            label="At stat rank"
+            value={Number(gateStatRank)}
+            min={2}
+            max={5}
+            format={(r) => `Rank ${r}`}
+            disabled={!gateStat}
+            onChange={(r) => setGateStatRank(String(r))}
+          />
         </div>
         <button className="btn-primary btn-block" type="submit">Add Confidant</button>
       </form>
@@ -3122,6 +3189,8 @@ function CalendarTab(props: {
             <button
               key={iso}
               className={`cal-cell ${selectedDay === iso ? 'selected' : ''} ${isToday ? 'today' : ''}`}
+              aria-pressed={selectedDay === iso}
+              aria-label={dayLabel(iso)}
               onClick={() => onSelect(iso)}
             >
               <span>{Number(iso.slice(-2))}</span>
@@ -3222,16 +3291,11 @@ function CalendarTab(props: {
           What is it?
           <input value={dlTitle} onChange={(e) => setDlTitle(e.target.value)} placeholder="e.g. Portfolio deadline" required />
         </label>
-        <div className="form-row">
-          <label>
-            Date
-            <input type="date" value={dlDate} onChange={(e) => setDlDate(e.target.value)} required />
-          </label>
-          <label>
-            Note (optional)
-            <input value={dlNote} onChange={(e) => setDlNote(e.target.value)} placeholder="e.g. Submit by 5pm" />
-          </label>
-        </div>
+        <DatePicker label="Date" value={dlDate} onChange={setDlDate} required />
+        <label>
+          Note (optional)
+          <input value={dlNote} onChange={(e) => setDlNote(e.target.value)} placeholder="e.g. Submit by 5pm" />
+        </label>
         <button className="btn-primary btn-block" type="submit">Add deadline</button>
       </form>
 
@@ -3264,16 +3328,11 @@ function CalendarTab(props: {
           What is it?
           <input value={evTitle} onChange={(e) => setEvTitle(e.target.value)} placeholder="e.g. Summer festival" required />
         </label>
-        <div className="form-row">
-          <label>
-            Date
-            <input type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} required />
-          </label>
-          <label>
-            Note (optional)
-            <input value={evNote} onChange={(e) => setEvNote(e.target.value)} placeholder="e.g. With Maya" />
-          </label>
-        </div>
+        <DatePicker label="Date" value={evDate} onChange={setEvDate} required />
+        <label>
+          Note (optional)
+          <input value={evNote} onChange={(e) => setEvNote(e.target.value)} placeholder="e.g. With Maya" />
+        </label>
         <button className="btn-primary btn-block" type="submit">Add event</button>
       </form>
 
@@ -3356,24 +3415,31 @@ function VelvetTab(props: {
       </p>
       {fuseable.length < 2 && <p className="hint">You need at least two open requests to fuse.</p>}
       <form className="form-card" onSubmit={submit}>
-        <label>
-          First routine
-          <select value={firstId} onChange={(e) => setFirstId(e.target.value)}>
-            <option value="">Pick one…</option>
-            {fuseable.map((t) => (
-              <option key={t.id} value={t.id}>{t.title}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Second routine
-          <select value={secondId} onChange={(e) => setSecondId(e.target.value)}>
-            <option value="">Pick one…</option>
-            {fuseable.map((t) => (
-              <option key={t.id} value={t.id}>{t.title}</option>
-            ))}
-          </select>
-        </label>
+        <ChipPicker
+          label="First routine"
+          layout="cards"
+          scrollable
+          value={firstId}
+          onChange={setFirstId}
+          options={requestOptions(fuseable, 'Pick one…')}
+        />
+        <ChipPicker
+          label="Second routine"
+          layout="cards"
+          scrollable
+          value={secondId}
+          onChange={setSecondId}
+          options={requestOptions(fuseable, 'Pick one…')}
+        />
+        {(first || second) && (
+          <p className="picker-pair" aria-live="polite">
+            {first ? first.title : '…'} <span className="picker-pair-plus">＋</span>{' '}
+            {second ? second.title : '…'}
+            {first && second && first.id !== second.id
+              ? ` → daily routine · ${[...new Set([...first.stats, ...second.stats])].map(statLabel).join(' + ')}`
+              : ''}
+          </p>
+        )}
         <label>
           Name the fusion (optional)
           <input

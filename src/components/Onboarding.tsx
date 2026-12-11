@@ -6,6 +6,7 @@
 // store.ts); the life stage itself is saved in AppState.
 import { useState } from 'react'
 import { LIFE_STAGES, type LifeStage } from '../lib/types'
+import { ChipPicker } from './Pickers'
 
 const STEPS = [
   {
@@ -46,20 +47,17 @@ export function Onboarding(props: {
               This only changes the framing — slot names, sample tasks and how Fill my day shapes a
               workday. You can change it any time in Settings.
             </p>
-            <div className="life-stage-options" role="group" aria-label="Life stage">
-              {LIFE_STAGES.map((stage) => (
-                <button
-                  key={stage.key}
-                  type="button"
-                  className={`life-stage-option ${lifeStage === stage.key ? 'active' : ''}`}
-                  aria-pressed={lifeStage === stage.key}
-                  onClick={() => setLifeStage(stage.key)}
-                >
-                  <strong>{stage.label}</strong>
-                  <span>{stage.blurb}</span>
-                </button>
-              ))}
-            </div>
+            <ChipPicker
+              label="Life stage"
+              layout="cards"
+              value={lifeStage}
+              onChange={setLifeStage}
+              options={LIFE_STAGES.map((stage) => ({
+                value: stage.key,
+                label: stage.label,
+                sub: stage.blurb,
+              }))}
+            />
           </>
         ) : last ? (
           <>
