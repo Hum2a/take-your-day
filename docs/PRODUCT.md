@@ -121,5 +121,4 @@ Do not add a new system because it would be "more Persona". That includes a seco
 - **All-Out Attack "once per day".** `aoaShownDates` is React state in `App`, not a field on `AppState`. A reload can show the screen again. `isAllOutAttack` needs three filled slots, all completed. An empty day does not count.
 - **Jobs and stats.** `Job.stats` is commented as 1–2 stats. `AddJobForm` submits one stat.
 - **Undo.** Completing a task and then undoing it removes the completion and does not remove XP. The README lists this as deliberate.
-- **Health version string.** `GET /api/health` still returns `version: "0.1.0-mvp"` after v1 and the later tier.
 - **Frontend "Synced".** `checkApi()` treats any successful `/api/health` as synced. It does not require `database: "neon"`. The Deploy workflow does require that.

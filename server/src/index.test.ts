@@ -134,6 +134,7 @@ describe('stub path (no DATABASE_URL binding)', () => {
       ok: true,
       service: 'take-your-day',
       database: 'local-memory-stub',
+      version: '1.0.0',
     })
     expect(getDb).not.toHaveBeenCalled()
   })
@@ -272,6 +273,7 @@ describe('neon path (DATABASE_URL binding)', () => {
       ok: true,
       database: 'neon',
       service: 'take-your-day',
+      version: '1.0.0',
     })
     expect(getDb).toHaveBeenCalledTimes(1)
     expect(getDb).toHaveBeenCalledWith(BINDING_URL)
@@ -286,6 +288,7 @@ describe('neon path (DATABASE_URL binding)', () => {
       ok: false,
       database: 'local-memory-stub',
       error: 'database unreachable',
+      version: '1.0.0',
     })
   })
 

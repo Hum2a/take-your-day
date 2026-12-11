@@ -25,6 +25,10 @@ import {
 } from './reminders.ts'
 import { resetReminderMemory } from './reminder-store.ts'
 import { readMemoryState, resetMemoryStates, seedLegacyMemoryState, writeMemoryState } from './state-store.ts'
+import packageJson from '../../package.json' with { type: 'json' }
+
+/** Same string as `version` in package.json. Bundled into the Worker. */
+const API_VERSION = packageJson.version
 
 export type { AuthBindings }
 export { FIXED_USER_ID, seedLegacyMemoryState }
@@ -129,7 +133,7 @@ app.get('/api/health', async (c) => {
       ok: true,
       service: 'take-your-day',
       database: 'local-memory-stub',
-      version: '0.1.0-mvp',
+      version: API_VERSION,
       auth,
     })
   }
@@ -141,7 +145,7 @@ app.get('/api/health', async (c) => {
       ok: true,
       service: 'take-your-day',
       database: 'neon',
-      version: '0.1.0-mvp',
+      version: API_VERSION,
       auth,
     })
   } catch {
@@ -151,7 +155,7 @@ app.get('/api/health', async (c) => {
         service: 'take-your-day',
         database: 'local-memory-stub',
         error: 'database unreachable',
-        version: '0.1.0-mvp',
+        version: API_VERSION,
         auth,
       },
       503,
