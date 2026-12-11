@@ -244,7 +244,7 @@ app.post('/api/reminders/unsubscribe', async (c) => {
   let token = c.req.query('token') ?? ''
   const type = c.req.header('content-type') ?? ''
   if (type.includes('application/x-www-form-urlencoded') || type.includes('multipart/form-data')) {
-    const body = await c.req.parseBody()
+    const body = await c.req.parseBody().catch(() => ({} as Record<string, unknown>))
     if (typeof body.token === 'string' && body.token) token = body.token
   }
   return handleUnsubscribeConfirm(c.env, token)

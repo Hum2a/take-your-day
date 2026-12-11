@@ -84,7 +84,7 @@ Weather and deadlines, Tomorrow planner (tonight, plan tomorrow's three slots fr
 
 ### Reminders (API only)
 
-Per task and per deadline, a reminder can be `off` (the default), `morning-of`, or `night-before`. A master switch `emailEnabled` also defaults to off. The cron emails an item only when that switch is on and the item is opted in. `POST /api/reminders/test` can still email the signed-in user about one of their own items while either switch is off. The picker is not in the app yet. The contract for it is in `AGENTS.md`.
+Per task and per deadline, a reminder can be `off` (the default), `morning-of`, or `night-before`. A master switch `emailEnabled` also defaults to off. The cron emails an item only when that switch is on and the item is opted in. `POST /api/reminders/test` can still email the signed-in account address about one of that user's own items while either switch is off. It does not use a notification-address override. The picker is not in the app yet. The contract for it is in `AGENTS.md`.
 
 ### Later tier (on main, on top of v1)
 

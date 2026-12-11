@@ -30,6 +30,7 @@ import { DEFAULT_AUTH_EMAIL_FROM, sendResendEmail, type OutboundEmail } from './
 import {
   readStoredAppState,
   reminderStoreFor,
+  selectDueUserIds,
   type DueCandidate,
   type ItemReminderRow,
   type ReminderStore,
@@ -491,17 +492,27 @@ export async function deliverReminders(options: {
   }
   let claimed: SendKey[] = []
   try {
-    claimed = await options.store.listClaimed(candidates.map((candidate) => candidate.userId))
+    claimed = await options.store.listClaimed(candidates.map((candidate) => candidate.userId), options.now)
   } catch {
     console.error(JSON.stringify({ reminder: 'error', reason: 'claim list failed' }))
     return
   }
   const already = new Set(claimed.map((key) => [key.userId, key.itemKind, key.itemId, key.reminderKind, key.dueDate].join('\n')))
   const pending = work.filter((item) => !already.has([item.userId, item.kind, item.itemId, item.setting, item.dueDate].join('\n')))
-  if (pending.length > REMINDER_SEND_BATCH) {
-    console.log(JSON.stringify({ reminder: 'deferred', reason: 'batch', waiting: pending.length - REMINDER_SEND_BATCH }))
+  const pendingByUser = new Map<string, PlannedSend[]>()
+  for (const item of pending) {
+    const list = pendingByUser.get(item.userId) ?? []
+    list.push(item)
+    pendingByUser.set(item.userId, list)
   }
-  for (const item of pending.slice(0, REMINDER_SEND_BATCH)) {
+  const queued: PlannedSend[] = []
+  for (const userId of selectDueUserIds([...pendingByUser.keys()], options.now)) {
+    queued.push(...(pendingByUser.get(userId) ?? []))
+  }
+  if (queued.length > REMINDER_SEND_BATCH) {
+    console.log(JSON.stringify({ reminder: 'deferred', reason: 'batch', waiting: queued.length - REMINDER_SEND_BATCH }))
+  }
+  for (const item of queued.slice(0, REMINDER_SEND_BATCH)) {
     const key: SendKey = {
       userId: item.userId,
       itemKind: item.kind,
@@ -724,7 +735,7 @@ export async function handleTestReminder(
   } catch {
     return Response.json({ error: 'database unreachable' }, { status: 503 })
   }
-  const to = reminderRecipient(settings, user.email)
+  const to = reminderRecipient({ ...settings, email: null }, user.email)
   if (!to) return Response.json({ error: 'invalid notification settings' }, { status: 400 })
   const zone = effectiveTimezone(settings, user.email, trimmed(env?.OWNER_EMAIL)) ?? 'UTC'
   const localToday = zonedCalendar(now, zone).date

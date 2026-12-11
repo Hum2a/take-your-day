@@ -184,7 +184,7 @@ Every task and deadline in the signed-in user's state. No session: `401`.
 
 ### `POST /api/reminders/test`
 
-Sends one reminder email to the signed-in user's own notification address (the saved `email`, or `accountEmail` when that is null). A `to` field in the body is ignored. The item must belong to that user. `emailEnabled` is not required, so the copy can be checked before the master switch is on. This does not insert `sent_reminders`, so the real cron can still send that item later. Rate limit: one accepted send per user per 60 seconds (`last_test_at` on `notification_settings`).
+Sends one reminder email to the signed-in account address (`accountEmail`). A saved notification `email` override is ignored here, and a `to` field in the body is ignored, so this route cannot mail a third party. The cron still uses the override when it is set. The item must belong to that user. `emailEnabled` is not required, so the copy can be checked before the master switch is on. This does not insert `sent_reminders`, so the real cron can still send that item later. Rate limit: one accepted send per user per 60 seconds (`last_test_at` on `notification_settings`).
 
 ```json
 { "kind": "task", "id": "task-id" }
@@ -206,7 +206,7 @@ The token is `base64url(JSON { "u", "k", "i" })` + `.` + `base64url(HMAC-SHA256(
 
 ### Cron
 
-`wrangler.worker.toml` has `crons = ["*/15 * * * *"]` on `take-your-day-api`. The `scheduled` handler calls `runScheduledReminders`. If `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing it logs `{ "reminder": "skipped", "reason": "email not configured" }` and does not call Resend. Otherwise it loads users with `email_enabled` and a non-off item reminder. Workers Free allows 10 ms of CPU and 50 subrequests on a cron. Each tick loads at most 8 of those users, reads each user's `user_state.state` once (reminders are aggregated in the same row), and starts at most 12 sends. Anyone left waits for a later quarter-hour. The 15-minute slot changes who is first, so the same users are not always the ones loaded. For each due item in that batch:
+`wrangler.worker.toml` has `crons = ["*/15 * * * *"]` on `take-your-day-api`. The `scheduled` handler calls `runScheduledReminders`. If `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing it logs `{ "reminder": "skipped", "reason": "email not configured" }` and does not call Resend. Otherwise it loads users with `email_enabled` and a non-off item reminder, one `user_state.state` per user. Due dates live in that JSON, so the window filter runs after the load. The 8-user cap applies only to users who already have a reminder inside the send window. A user with nothing to send does not take a slot. Each tick starts at most 12 sends. Anyone left waits for a later quarter-hour, and the 15-minute slot changes who is first. The caps are a budget for the Workers Free cron (10 ms of CPU, 50 subrequests; network waits are not CPU). They have not been measured on an isolate. `sent_reminders` reads for the tick are limited to due dates within two days of the UTC date. For each due item in that batch:
 
 1. `INSERT` into `sent_reminders` with status `claimed` and `ON CONFLICT (user_id, item_kind, item_id, reminder_kind, due_date) DO NOTHING RETURNING user_id`.
 2. Send only when the insert returned a row.

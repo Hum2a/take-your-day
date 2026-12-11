@@ -58,7 +58,7 @@ export interface ReminderStore {
   markFailed(key: SendKey): Promise<void>
   takeTestSlot(userId: string, now: Date): Promise<boolean>
   listDueCandidates(now: Date): Promise<DueCandidate[]>
-  listClaimed(userIds: string[]): Promise<SendKey[]>
+  listClaimed(userIds: string[], now: Date): Promise<SendKey[]>
 }
 
 export type SqlQuery = (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>
@@ -92,8 +92,19 @@ VALUES ($1, false, $2::timestamptz)
 ON CONFLICT (user_id) DO NOTHING
 RETURNING user_id`
 
-/** Users loaded on one cron tick. Workers Free allows 10 ms of CPU per cron. */
+/**
+ * Users with a reminder already inside the send window who are started on one tick.
+ * Applied after window filtering, so a user with nothing to send does not take a slot.
+ * Sized as a budget for the Workers Free cron (10 ms CPU, 50 subrequests). Not measured on an isolate.
+ */
 export const DUE_USER_BATCH = 8
+
+/** ISO due dates a tick can still send. Wider than one local day so every zone fits. */
+export function claimedDueRange(now: Date): { from: string; to: string } {
+  const [year, month, day] = now.toISOString().slice(0, 10).split('-').map(Number)
+  const shift = (delta: number) => new Date(Date.UTC(year, (month ?? 1) - 1, (day ?? 1) + delta)).toISOString().slice(0, 10)
+  return { from: shift(-2), to: shift(2) }
+}
 
 export function dueBatchSlot(now: Date): string {
   return String(Math.floor(now.getTime() / (15 * 60 * 1000)))
@@ -139,9 +150,7 @@ JOIN user_state us ON us.user_id = ns.user_id
 JOIN item_reminders ir ON ir.user_id = ns.user_id
   AND ir.reminder IN ('morning-of', 'night-before')
 WHERE ns.email_enabled = true
-GROUP BY ns.user_id, ns.email, ns.timezone, ns.morning_time, ns.evening_time, u.email, us.state
-ORDER BY md5(ns.user_id || $1::text)
-LIMIT ${DUE_USER_BATCH}`
+GROUP BY ns.user_id, ns.email, ns.timezone, ns.morning_time, ns.evening_time, u.email, us.state`
 
 type MemorySettings = StoredSettings & { lastTestAt: number | null }
 
@@ -228,9 +237,9 @@ const memoryStore: ReminderStore = {
     settingsByUser.set(userId, { ...current, lastTestAt: now.getTime() })
     return true
   },
-  async listDueCandidates(now) {
+  async listDueCandidates(_now) {
     const accounts = new Map(listMemoryAuthUsers().map((user) => [user.id, user.email]))
-    const ready: string[] = []
+    const candidates: DueCandidate[] = []
     for (const [userId, settings] of settingsByUser) {
       if (!settings.emailEnabled) continue
       if (!accounts.has(userId) || !readMemoryState(userId)) continue
@@ -238,18 +247,9 @@ const memoryStore: ReminderStore = {
         (row) => row.reminder === 'morning-of' || row.reminder === 'night-before',
       )
       if (reminders.length === 0) continue
-      ready.push(userId)
-    }
-    const picked = new Set(selectDueUserIds(ready, now))
-    const candidates: DueCandidate[] = []
-    for (const userId of picked) {
-      const settings = settingsByUser.get(userId)
       const accountEmail = accounts.get(userId)
       const state = readMemoryState(userId)
-      if (!settings || !accountEmail || !state) continue
-      const reminders = [...(itemsByUser.get(userId)?.values() ?? [])].filter(
-        (row) => row.reminder === 'morning-of' || row.reminder === 'night-before',
-      )
+      if (!accountEmail || !state) continue
       candidates.push({
         userId,
         accountEmail,
@@ -260,13 +260,15 @@ const memoryStore: ReminderStore = {
     }
     return candidates
   },
-  async listClaimed(userIds) {
+  async listClaimed(userIds, now) {
     const wanted = new Set(userIds)
+    const range = claimedDueRange(now)
     const keys: SendKey[] = []
     for (const id of sentKeys.keys()) {
       const [userId, itemKind, itemId, reminderKind, dueDate] = id.split('\n')
-      if (!userId || !wanted.has(userId)) continue
-      if (!isKind(itemKind) || !itemId || (reminderKind !== 'morning-of' && reminderKind !== 'night-before') || !dueDate) continue
+      if (!userId || !wanted.has(userId) || !dueDate) continue
+      if (dueDate < range.from || dueDate > range.to) continue
+      if (!isKind(itemKind) || !itemId || (reminderKind !== 'morning-of' && reminderKind !== 'night-before')) continue
       keys.push({ userId, itemKind, itemId, reminderKind, dueDate })
     }
     return keys
@@ -416,8 +418,8 @@ export function reminderStoreFromQuery(query: SqlQuery): ReminderStore {
       const inserted = await query(TEST_SLOT_INSERT_SQL, [userId, stamp])
       return inserted.length > 0
     },
-    async listDueCandidates(now) {
-      const rows = await query(DUE_SQL, [dueBatchSlot(now)])
+    async listDueCandidates(_now) {
+      const rows = await query(DUE_SQL, [])
       const candidates: DueCandidate[] = []
       for (const row of rows) {
         const userId = textOrNull(row.user_id)
@@ -443,13 +445,17 @@ export function reminderStoreFromQuery(query: SqlQuery): ReminderStore {
       }
       return candidates
     },
-    async listClaimed(userIds) {
+    async listClaimed(userIds, now) {
       if (userIds.length === 0) return []
+      const range = claimedDueRange(now)
       const placeholders = userIds.map((_, index) => `$${index + 1}`).join(', ')
       const rows = await query(
         `SELECT user_id, item_kind, item_id, reminder_kind, due_date
-         FROM sent_reminders WHERE user_id IN (${placeholders})`,
-        userIds,
+         FROM sent_reminders
+         WHERE user_id IN (${placeholders})
+           AND due_date >= $${userIds.length + 1}
+           AND due_date <= $${userIds.length + 2}`,
+        [...userIds, range.from, range.to],
       )
       const keys: SendKey[] = []
       for (const row of rows) {

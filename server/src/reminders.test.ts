@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyState, type AppState, type Task } from '../../src/lib/types.ts'
 import { listMemoryAuthUsers } from './auth.ts'
 import app, { resetMemoryState } from './app.ts'
-import { CLAIM_SQL, DUE_USER_BATCH, dueBatchSlot, reminderStoreFor, reminderStoreFromQuery, selectDueUserIds, TEST_SLOT_UPDATE_SQL, type SqlQuery } from './reminder-store.ts'
+import { CLAIM_SQL, claimedDueRange, DUE_USER_BATCH, reminderStoreFor, reminderStoreFromQuery, selectDueUserIds, TEST_SLOT_UPDATE_SQL, type ReminderStore, type SqlQuery } from './reminder-store.ts'
 import {
   deliverReminders,
   effectiveTimezone,
@@ -495,17 +495,56 @@ describe('delivery', () => {
     await deliverReminders({
       ...input,
       send: async (email) => {
-        sent.push(email.to)
+        sent.push(email.subject)
       },
     })
     expect(sent).toHaveLength(REMINDER_SEND_BATCH)
+    expect(new Set(sent).size).toBe(REMINDER_SEND_BATCH)
     await deliverReminders({
       ...input,
+      send: async (email) => {
+        sent.push(email.subject)
+      },
+    })
+    expect(sent).toHaveLength(tasks.length)
+    expect(new Set(sent).size).toBe(tasks.length)
+    for (const item of tasks) expect(sent.some((subject) => subject.includes(item.title))).toBe(true)
+  })
+
+  it('does not give a send-window slot to a user who has nothing to send', async () => {
+    const now = new Date('2026-01-15T08:00:00.000Z')
+    const candidate = (userId: string, email: string, date: string) => ({
+      userId,
+      accountEmail: email,
+      settings: { emailEnabled: true, email: null, timezone: 'Europe/London', morningTime: '08:00', eveningTime: '20:00' },
+      state: stateFor([task({ id: 't1', title: email, date })]),
+      reminders: [{ userId, itemKind: 'task' as const, itemId: 't1', reminder: 'morning-of' as const }],
+    })
+    const waiting = Array.from({ length: DUE_USER_BATCH }, (_, index) => candidate(`wait-${index}`, `wait-${index}@example.com`, '2026-01-20'))
+    const due = candidate('due-user', 'due@example.com', '2026-01-15')
+    const sent: string[] = []
+    const store: ReminderStore = {
+      async getSettings() { return due.settings },
+      async saveSettings() {},
+      async listItemReminders() { return [] },
+      async setItemReminder() {},
+      async claimSend() { return true },
+      async markSent() {},
+      async markFailed() {},
+      async takeTestSlot() { return true },
+      async listDueCandidates() { return [...waiting, due] },
+      async listClaimed() { return [] },
+    }
+    await deliverReminders({
+      now,
+      store,
+      appOrigin: ORIGIN,
+      secret: SECRET,
       send: async (email) => {
         sent.push(email.to)
       },
     })
-    expect(sent).toHaveLength(tasks.length)
+    expect(sent).toEqual(['due@example.com'])
   })
 })
 
@@ -700,10 +739,53 @@ describe('reminder API', () => {
     )
     expect(res.status).toBe(200)
   })
+
+  it('sends a test to the account address and ignores a notification override', async () => {
+    const cookie = await signIn('a@example.com')
+    await saveState(cookie, stateFor([task({ id: 't1', title: 'Read', date: '2026-02-02' })]))
+    expect((await putSettings(cookie, { email: 'other@example.com' })).status).toBe(200)
+    const bodies: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (target.startsWith('https://api.resend.com/')) {
+        bodies.push(typeof init?.body === 'string' ? init.body : '')
+        return new Response(JSON.stringify({ id: 'email_test' }), { status: 200 })
+      }
+      throw new Error(`unexpected ${target}`)
+    })
+    const res = await app.request(
+      '/api/reminders/test',
+      {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'task', id: 't1', to: 'evil@example.com' }),
+      },
+      AUTH_ENV,
+    )
+    expect(res.status).toBe(200)
+    const payload = JSON.parse(bodies[0] ?? '{}') as { to: string[] }
+    expect(payload.to).toEqual(['a@example.com'])
+    expect(JSON.stringify(payload)).not.toContain('other@example.com')
+    expect(JSON.stringify(payload)).not.toContain('evil@example.com')
+  })
+
+  it('returns the unsubscribe page when the form body cannot be parsed', async () => {
+    const res = await app.request(
+      '/api/reminders/unsubscribe',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: '%',
+      },
+      AUTH_ENV,
+    )
+    expect(res.status).toBe(400)
+    expect(await res.text()).toContain('This link is not valid')
+  })
 })
 
 describe('cron batch', () => {
-  it('rotates which users a tick loads once the cap is passed', () => {
+  it('rotates which due users a tick starts once the cap is passed', () => {
     const ids = Array.from({ length: DUE_USER_BATCH + 1 }, (_, index) => `user-${index}`)
     const now = new Date('2026-01-15T08:00:00.000Z')
     const first = selectDueUserIds(ids, now)
@@ -741,10 +823,24 @@ describe('cron batch', () => {
     const rows = await store.listDueCandidates(now)
     expect(seen[0]?.text).toContain('json_agg')
     expect(seen[0]?.text).toContain('GROUP BY')
-    expect(seen[0]?.text).toContain(`LIMIT ${DUE_USER_BATCH}`)
-    expect(seen[0]?.params).toEqual([dueBatchSlot(now)])
+    expect(seen[0]?.text).not.toContain('LIMIT')
+    expect(seen[0]?.params).toEqual([])
     expect(rows).toHaveLength(1)
     expect(rows[0]?.reminders).toHaveLength(2)
     expect(rows[0]?.settings.eveningTime).toBe('20:00')
+  })
+
+  it('bounds claimed rows to recent due dates', async () => {
+    const seen: { text: string; params: unknown[] }[] = []
+    const store = reminderStoreFromQuery(async (text, params) => {
+      seen.push({ text, params })
+      return []
+    })
+    const now = new Date('2026-01-15T08:00:00.000Z')
+    await store.listClaimed(['user-a'], now)
+    expect(seen[0]?.text).toContain('due_date >=')
+    expect(seen[0]?.text).toContain('due_date <=')
+    expect(seen[0]?.params).toEqual(['user-a', claimedDueRange(now).from, claimedDueRange(now).to])
+    expect(claimedDueRange(now)).toEqual({ from: '2026-01-13', to: '2026-01-17' })
   })
 })

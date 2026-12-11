@@ -38,8 +38,9 @@ BETTER_AUTH_URL = "https://take-your-day.humza.website"
 
 # One Cron Trigger on this same Worker. Workers Free includes Cron Triggers.
 # Free-plan cron CPU time is 10 ms, and a cron has 50 subrequests. Waiting on
-# Neon and Resend is not CPU. Each tick loads at most 8 users (state once
-# each) and starts at most 12 sends. The rest wait for a later quarter-hour.
+# Neon and Resend is not CPU. Each tick starts at most 8 users who are already
+# inside the send window, and at most 12 sends. That is a budget, not a
+# measurement. The rest wait for a later quarter-hour.
 # The handler claims each reminder before it sends, and skips the run when
 # RESEND_API_KEY or BETTER_AUTH_SECRET is missing.
 [triggers]
