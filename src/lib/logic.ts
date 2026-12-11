@@ -1041,3 +1041,38 @@ export function restoreDeadlineFromState(state: AppState, deadline: Deadline): A
   return { ...state, deadlines: [...state.deadlines, deadline].sort((a, b) => a.date.localeCompare(b.date)) }
 }
 
+
+/* ---------------- Picker helpers ----------------
+ * Pure choices behind the Persona picker components (src/components/
+ * Pickers.tsx): quick date chips, which Arcana are already taken, and
+ * stepper clamping. No React, so they are unit-tested directly. */
+
+export interface DateQuickOption {
+  key: string
+  label: string
+  /** ISO date (YYYY-MM-DD) the chip selects. */
+  date: string
+}
+
+/** Quick date choices relative to `today`: Today, Tomorrow, +3, +7. */
+export function dateQuickOptions(today: string): DateQuickOption[] {
+  return [
+    { key: 'today', label: 'Today', date: today },
+    { key: 'tomorrow', label: 'Tomorrow', date: addDaysISO(today, 1) },
+    { key: 'plus-3', label: '+3 days', date: addDaysISO(today, 3) },
+    { key: 'plus-7', label: '+7 days', date: addDaysISO(today, 7) },
+  ]
+}
+
+/** Arcana already held by an existing Confidant, de-duplicated, in the
+ *  order the Confidants appear. The Arcana grid marks these "Taken"
+ *  but still allows picking one — the old dropdown allowed it too. */
+export function takenArcana(confidants: Pick<Confidant, 'arcana'>[]): string[] {
+  return [...new Set(confidants.map((c) => c.arcana))]
+}
+
+/** One stepper tap, clamped to [min, max] so a rank picker can never
+ *  step outside the ranks that exist. */
+export function clampStep(value: number, min: number, max: number, delta: number): number {
+  return Math.min(max, Math.max(min, value + delta))
+}

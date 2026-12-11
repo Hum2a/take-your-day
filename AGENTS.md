@@ -6,6 +6,10 @@ Persona-inspired habit tracker. React 19 + Vite PWA and the Hono API run as one 
 
 `AppState.lifeStage` is optional (Student, 9–5 worker, Shift work, Freelance/self-employed, Carer/other) and `workdays` is ISO weekdays defaulting to Mon–Fri. Both live in the synced AppState JSON and are normalised on load/import/remote replace. No life stage means the original Morning/Afternoon/Evening labels and original Fill my day behaviour. Slot words come only from `slotLabel` in `src/lib/logic.ts`. For a 9–5 worker the jobs feature is presented as Work (workday/pay) with identical mechanics and maths.
 
+## Pickers
+
+Every choice field uses the shared Persona picker system in `src/components/Pickers.tsx` (`ChipPicker`, `TogglePicker`, `StepperPicker`, `DatePicker`) — slanted chips/cards, gold starburst on the selected option, `aria-pressed`, 44px+ targets. Do not reintroduce native `<select>` dropdowns for choices; pick from existing options (Confidants, spots, open requests) as cards where they exist. Pure picker helpers (`dateQuickOptions`, `takenArcana`, `clampStep`) live in `src/lib/logic.ts` with tests. Submitted values must stay identical to the pre-picker forms.
+
 ## Version
 
 The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · Persona 5 theme". Do not touch the Worker's `/api/health` version string — that is infra.
