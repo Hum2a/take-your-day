@@ -31,18 +31,21 @@ import type {
   AppState,
   Confidant,
   DayLog,
+  Deadline,
   Difficulty,
   Job,
   Location,
   PlannedEvent,
   Season,
+  Slot,
   StatGate,
   StatKey,
+  Target,
   TargetStep,
   Task,
   Weather,
 } from './types'
-import { DEFAULT_LOCATIONS, uid } from './types'
+import { addDaysISO, DEFAULT_LOCATIONS, SLOTS, uid } from './types'
 
 export const XP_PER_RANK = 10
 export const MAX_STAT_RANK = 5
@@ -609,5 +612,258 @@ export function deleteLocationFromState(state: AppState, locationId: string): Ap
     locations: withDefaultLocations(state.locations).filter((l) => l.id !== locationId),
     tasks: state.tasks.map((t) => (t.location === locationId ? { ...t, location: undefined } : t)),
   }
+}
+
+/* ---------------- Fill my day ---------------- */
+
+/** What "Fill my day" decided: which task goes into which empty slot. */
+export interface FillResult {
+  slots: Partial<Record<Slot, string>>
+  filled: Slot[]
+}
+
+/**
+ * Fill today's empty slots with open requests, sensibly:
+ * - Never overwrites a slot that already has a task.
+ * - Only open, unslotted, non-free tasks; nothing planned for tomorrow
+ *   (it is already decided), nothing blocked by today's rain.
+ * - Respects stat gates: a task tagged with a Confidant whose next rank
+ *   is gated by a stat the user has not reached yet is skipped — its
+ *   bond points would only pile up at the threshold.
+ * - Soonest first: tasks with a planned date come before undated ones,
+ *   earliest date first.
+ * - Stats are spread across the day: each slot prefers a task that trains
+ *   a stat nothing else today trains yet.
+ * Pure — the caller applies `slots` to the day log and the tasks.
+ */
+export function fillMyDay(state: AppState, today: string, weather?: Weather): FillResult {
+  const log = state.days[today] ?? { date: today, slots: {}, completed: [] }
+  const emptySlots = SLOTS.map((s) => s.key).filter((k) => !log.slots[k])
+  if (emptySlots.length === 0) return { slots: {}, filled: [] }
+  const tomorrowLog = state.days[addDaysISO(today, 1)]
+  const slottedToday = new Set(Object.values(log.slots).filter(Boolean) as string[])
+  const plannedTomorrow = new Set(Object.values(tomorrowLog?.slots ?? {}).filter(Boolean) as string[])
+
+  const usedStats = new Set<StatKey>()
+  for (const id of slottedToday) {
+    state.tasks.find((t) => t.id === id)?.stats.forEach((s) => usedStats.add(s))
+  }
+
+  const isGateBlocked = (t: Task): boolean => {
+    if (!t.confidantId) return false
+    const c = state.confidants.find((x) => x.id === t.confidantId)
+    if (!c) return false
+    const gate = gateForRank(c, c.rank + 1)
+    return !!gate && statRank(state.xp[gate.stat]) < gate.statRank
+  }
+
+  const candidates = state.tasks
+    .filter(
+      (t) =>
+        !t.done &&
+        !t.freeAction &&
+        !slottedToday.has(t.id) &&
+        !plannedTomorrow.has(t.id) &&
+        !isOutdoorBlocked(t, weather) &&
+        !isGateBlocked(t),
+    )
+    .sort((a, b) => {
+      // Dated tasks first, earliest date first; undated tasks last.
+      if (a.date && b.date) return a.date.localeCompare(b.date)
+      if (a.date) return -1
+      if (b.date) return 1
+      return 0
+    })
+
+  const slots: Partial<Record<Slot, string>> = {}
+  const filled: Slot[] = []
+  for (const slot of emptySlots) {
+    let best: Task | undefined
+    let bestNewStats = -1
+    for (const t of candidates) {
+      if (Object.values(slots).includes(t.id)) continue
+      const newStats = t.stats.filter((s) => !usedStats.has(s)).length
+      if (newStats > bestNewStats) {
+        best = t
+        bestNewStats = newStats
+      }
+    }
+    if (!best) break
+    slots[slot] = best.id
+    filled.push(slot)
+    best.stats.forEach((s) => usedStats.add(s))
+  }
+  return { slots, filled }
+}
+
+/* ---------------- XP per day (weekly chart) ---------------- */
+
+/** One day of the progress chart: XP earned and tasks finished. */
+export interface DayXp {
+  date: string // YYYY-MM-DD
+  xp: number
+  tasks: number
+}
+
+/**
+ * XP earned on each of the last `days` days (oldest first), from the
+ * completion history: day-log completions (task XP, with that day's
+ * weather and the Confidant as they are now), finished downtime (+1
+ * each), and cleared Calling Card targets (+3 each). Days with nothing
+ * are 0 — a rest day, not a failure. Mementos floor bonuses are weekly,
+ * not daily, so they are not attributed to a single day. Deleted tasks
+ * cannot be priced any more, so their completions are skipped.
+ */
+export function xpByDay(state: AppState, days: number, today: string): DayXp[] {
+  const byId = new Map(state.tasks.map((t) => [t.id, t]))
+  const out: DayXp[] = []
+  for (let i = days - 1; i >= 0; i--) {
+    const date = addDaysISO(today, -i)
+    const log = state.days[date]
+    let xp = 0
+    let tasks = 0
+    if (log) {
+      for (const id of log.completed) {
+        const task = byId.get(id)
+        if (!task) continue
+        const confidant = task.confidantId
+          ? state.confidants.find((c) => c.id === task.confidantId)
+          : undefined
+        const gains = taskXp(task, { weather: log.weather, confidant })
+        xp += Object.values(gains).reduce((sum, v) => sum + (v ?? 0), 0)
+        tasks += 1
+      }
+    }
+    for (const d of state.downtime) {
+      if (d.done && d.doneDate === date) {
+        xp += 1
+        tasks += 1
+      }
+    }
+    for (const t of state.targets) {
+      if (t.status === 'cleared' && t.clearedDate === date) xp += TARGET_CLEAR_XP
+    }
+    out.push({ date, xp, tasks })
+  }
+  return out
+}
+
+/* ---------------- Undo for deletes ---------------- */
+
+/**
+ * Undo is a restore, not a snapshot: each delete captures exactly what
+ * it removed (the item, where it sat, and what referenced it), and the
+ * restore puts only that back. Anything done in the meantime is left
+ * alone — a slot that filled up while the toast was showing is never
+ * clobbered, and a task that no longer exists is never re-created.
+ */
+
+export interface TaskDeleteCapture {
+  task: Task
+  index: number
+  slotRefs: { date: string; slot: Slot }[]
+  completedDates: string[]
+}
+
+export function captureTaskDelete(state: AppState, taskId: string): TaskDeleteCapture | null {
+  const index = state.tasks.findIndex((t) => t.id === taskId)
+  if (index < 0) return null
+  const task = state.tasks[index]
+  const slotRefs: { date: string; slot: Slot }[] = []
+  const completedDates: string[] = []
+  for (const [date, log] of Object.entries(state.days)) {
+    for (const [slot, id] of Object.entries(log.slots)) {
+      if (id === taskId) slotRefs.push({ date, slot: slot as Slot })
+    }
+    if (log.completed.includes(taskId)) completedDates.push(date)
+  }
+  return { task, index, slotRefs, completedDates }
+}
+
+export function restoreTaskFromState(state: AppState, capture: TaskDeleteCapture): AppState {
+  if (state.tasks.some((t) => t.id === capture.task.id)) return state
+  const tasks = [...state.tasks]
+  tasks.splice(Math.min(capture.index, tasks.length), 0, capture.task)
+  const days: Record<string, DayLog> = { ...state.days }
+  for (const { date, slot } of capture.slotRefs) {
+    const log = days[date]
+    if (!log) continue
+    if (log.slots[slot] && log.slots[slot] !== capture.task.id) continue
+    days[date] = { ...log, slots: { ...log.slots, [slot]: capture.task.id } }
+  }
+  for (const date of capture.completedDates) {
+    const log = days[date]
+    if (!log || log.completed.includes(capture.task.id)) continue
+    days[date] = { ...log, completed: [...log.completed, capture.task.id] }
+  }
+  return { ...state, tasks, days }
+}
+
+export interface ConfidantDeleteCapture {
+  confidant: Confidant
+  index: number
+  taggedTaskIds: string[]
+}
+
+export function captureConfidantDelete(state: AppState, confidantId: string): ConfidantDeleteCapture | null {
+  const index = state.confidants.findIndex((c) => c.id === confidantId)
+  if (index < 0) return null
+  return {
+    confidant: state.confidants[index],
+    index,
+    taggedTaskIds: state.tasks.filter((t) => t.confidantId === confidantId).map((t) => t.id),
+  }
+}
+
+export function restoreConfidantFromState(state: AppState, capture: ConfidantDeleteCapture): AppState {
+  if (state.confidants.some((c) => c.id === capture.confidant.id)) return state
+  const confidants = [...state.confidants]
+  confidants.splice(Math.min(capture.index, confidants.length), 0, capture.confidant)
+  return {
+    ...state,
+    confidants,
+    tasks: state.tasks.map((t) =>
+      capture.taggedTaskIds.includes(t.id) && !t.confidantId
+        ? { ...t, confidantId: capture.confidant.id }
+        : t,
+    ),
+  }
+}
+
+export interface TargetDeleteCapture {
+  target: Target
+  index: number
+  steps: TargetStep[]
+}
+
+export function captureTargetDelete(state: AppState, targetId: string): TargetDeleteCapture | null {
+  const index = state.targets.findIndex((t) => t.id === targetId)
+  if (index < 0) return null
+  return {
+    target: state.targets[index],
+    index,
+    steps: state.targetSteps.filter((s) => s.targetId === targetId),
+  }
+}
+
+export function restoreTargetFromState(state: AppState, capture: TargetDeleteCapture): AppState {
+  if (state.targets.some((t) => t.id === capture.target.id)) return state
+  const targets = [...state.targets]
+  targets.splice(Math.min(capture.index, targets.length), 0, capture.target)
+  return {
+    ...state,
+    targets,
+    targetSteps: [
+      ...state.targetSteps,
+      ...capture.steps.filter((s) => !state.targetSteps.some((x) => x.id === s.id)),
+    ],
+  }
+}
+
+/** Deadlines carry no references, so the item itself is the capture:
+ *  restore just puts it back, sorted by date. */
+export function restoreDeadlineFromState(state: AppState, deadline: Deadline): AppState {
+  if (state.deadlines.some((d) => d.id === deadline.id)) return state
+  return { ...state, deadlines: [...state.deadlines, deadline].sort((a, b) => a.date.localeCompare(b.date)) }
 }
 

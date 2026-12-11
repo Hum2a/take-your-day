@@ -15,6 +15,9 @@ import {
   applyConfidantPointsWithGates,
   arcanaStat,
   buildCompendium,
+  captureConfidantDelete,
+  captureTargetDelete,
+  captureTaskDelete,
   type CompendiumEntry,
   confidantAbilities,
   confidantPointsFor,
@@ -28,6 +31,7 @@ import {
   deleteLocationFromState,
   deleteTargetFromState,
   deleteTaskFromState,
+  fillMyDay as computeFillMyDay,
   FLOOR_BONUS_XP,
   floorsCleared,
   gateForRank,
@@ -39,6 +43,10 @@ import {
   newGamePlusXp,
   NG_PLUS_HEAD_START_XP,
   rankUpsFromXp,
+  restoreConfidantFromState,
+  restoreDeadlineFromState,
+  restoreTargetFromState,
+  restoreTaskFromState,
   rolloverRecurring,
   sampleDay,
   seasonForDate,
@@ -50,6 +58,7 @@ import {
   upcomingEvents,
   weeklyRecurringCompletions,
   withDefaultLocations,
+  xpByDay,
   xpToNextRank,
   XP_PER_RANK,
 } from './lib/logic'
@@ -74,7 +83,7 @@ import {
   type SyncStatus,
 } from './lib/store'
 import { loadSoundEnabled, playSound, saveSoundEnabled, sound } from './lib/sound'
-import { APP_VERSION, CURRENT_THEME } from './lib/themes'
+import { APP_VERSION, CURRENT_THEME, PLANNED_THEMES } from './lib/themes'
 import {
   addDaysISO,
   daysUntil,
@@ -260,6 +269,9 @@ export default function App() {
   const toastTimers = useRef<number[]>([])
   // First-run onboarding (flag lives outside the synced state, see store).
   const [showOnboarding, setShowOnboarding] = useState(() => !isOnboarded())
+  // Settings is a full section (overlay), not an eighth tab — the tab bar
+  // stays at seven, per the mobile-PWA rules. Opened from the footer.
+  const [showSettings, setShowSettings] = useState(false)
   // Preset for the add-task form: per-slot add / "add a task with them".
   // The form reads it as initial state and remounts on a new preset
   // (taskFormKey), so no effect is needed to apply it.
@@ -283,11 +295,15 @@ export default function App() {
     stateRef.current = state
   })
 
-  function pushToast(message: string) {
+  function pushToast(
+    message: string,
+    opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+  ) {
     const id = uid()
-    setToasts((t) => [...t, { id, message }])
+    const duration = opts?.durationMs ?? 3600
+    setToasts((t) => [...t, { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }])
     toastTimers.current.push(
-      window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3600),
+      window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), duration),
     )
   }
 
@@ -341,7 +357,8 @@ export default function App() {
     allOutAttack !== null ||
     newSeason !== null ||
     confirmDelete !== null ||
-    accountPrompt !== null
+    accountPrompt !== null ||
+    showSettings
 
   useEffect(() => {
     if (!overlayOpen) return
@@ -357,6 +374,7 @@ export default function App() {
   }, [overlayOpen])
 
   function closeTopOverlay() {
+    if (showSettings) return setShowSettings(false)
     if (accountPrompt) return setAccountPrompt(null)
     if (newSeason !== null) return setNewSeason(null)
     if (allOutAttack) return setAllOutAttack(null)
@@ -898,23 +916,52 @@ export default function App() {
   }
 
   function deleteTask(id: string, title: string) {
+    // Capture what the delete will remove *before* the confirm — the
+    // overlay blocks everything else, so the capture stays true.
+    const capture = captureTaskDelete(state, id)
+    if (!capture) return
     askDelete('Delete this request?', `“${title}” will be gone. Any XP it already earned stays.`, () => {
       setState((s) => deleteTaskFromState(s, id))
-      pushToast('Request deleted')
+      pushToast('Request deleted', {
+        actionLabel: 'Undo',
+        durationMs: 5000,
+        onAction: () => {
+          setState((s) => restoreTaskFromState(s, capture))
+          pushToast('Request restored')
+        },
+      })
     })
   }
 
   function deleteConfidant(id: string, name: string) {
+    const capture = captureConfidantDelete(state, id)
+    if (!capture) return
     askDelete('Delete this Confidant?', `${name} leaves your crew. Tasks tagged with them stay, untagged.`, () => {
       setState((s) => deleteConfidantFromState(s, id))
-      pushToast(`${name} removed`)
+      pushToast(`${name} removed`, {
+        actionLabel: 'Undo',
+        durationMs: 5000,
+        onAction: () => {
+          setState((s) => restoreConfidantFromState(s, capture))
+          pushToast(`${name} is back in your crew`)
+        },
+      })
     })
   }
 
   function deleteDeadline(id: string, title: string) {
+    const deadline = state.deadlines.find((d) => d.id === id)
+    if (!deadline) return
     askDelete('Delete this deadline?', `“${title}” will be gone.`, () => {
       setState((s) => deleteDeadlineFromState(s, id))
-      pushToast('Deadline deleted')
+      pushToast('Deadline deleted', {
+        actionLabel: 'Undo',
+        durationMs: 5000,
+        onAction: () => {
+          setState((s) => restoreDeadlineFromState(s, deadline))
+          pushToast('Deadline restored')
+        },
+      })
     })
   }
 
@@ -944,9 +991,18 @@ export default function App() {
   }
 
   function deleteTarget(id: string, title: string) {
+    const capture = captureTargetDelete(state, id)
+    if (!capture) return
     askDelete('Abandon this Calling Card?', `“${title}” and its steps will be gone.`, () => {
       setState((s) => deleteTargetFromState(s, id))
-      pushToast('Calling Card abandoned')
+      pushToast('Calling Card abandoned', {
+        actionLabel: 'Undo',
+        durationMs: 5000,
+        onAction: () => {
+          setState((s) => restoreTargetFromState(s, capture))
+          pushToast('Calling Card restored')
+        },
+      })
     })
   }
 
@@ -983,6 +1039,37 @@ export default function App() {
       }
     })
     pushToast(`Slotted into ${free.label}`)
+  }
+
+  /** Fill my day: slot open requests into today's empty slots — soonest
+   *  first, stats spread out, nothing overwritten, nothing gate-blocked
+   *  (see fillMyDay in logic.ts). One tap, one toast saying what filled. */
+  function fillMyDay() {
+    const result = computeFillMyDay(state, today, weather)
+    if (result.filled.length === 0) {
+      const anyEmpty = SLOTS.some((s) => !todaysLog.slots[s.key])
+      pushToast(anyEmpty ? 'Nothing to fill with — no open requests fit today' : 'All 3 slots are full today')
+      return
+    }
+    setState((s) => {
+      const log = s.days[today] ?? { date: today, slots: {}, completed: [] }
+      const days = { ...s.days, [today]: { ...log, slots: { ...log.slots, ...result.slots } } }
+      const tasks = s.tasks.map((t) => {
+        const entry = Object.entries(result.slots).find(([, id]) => id === t.id)
+        return entry ? { ...t, slot: entry[0] as Slot } : t
+      })
+      return { ...s, tasks, days }
+    })
+    const labels = result.filled.map((k) => SLOTS.find((s) => s.key === k)?.label).join(' + ')
+    pushToast(`Filled ${labels}`)
+    playSound('menuBlip')
+  }
+
+  /** Jump to a deadline in the Calendar — the countdown chips on Today
+   *  land on the deadline's day, with the calendar showing it. */
+  function goToDeadline(date: string) {
+    setSelectedDay(date)
+    requestTab('calendar')
   }
 
   /** Per-slot add: open the form with that slot pre-selected and scroll
@@ -1179,6 +1266,8 @@ export default function App() {
             onSlotAdd={(slot) => openTaskForm({ slot })}
             onDeleteTask={(t) => deleteTask(t.id, t.title)}
             onDeleteJob={(j) => deleteJob(j.id, j.title)}
+            onFillMyDay={fillMyDay}
+            onGoToDeadline={goToDeadline}
             taskFormPreset={taskFormPreset}
             taskFormKey={taskFormKey}
           />
@@ -1254,26 +1343,31 @@ export default function App() {
       </main>
 
       <footer className="app-footer">
-        <button className="export-btn" onClick={doExport}>Export my data (JSON)</button>
-        <label className="import-btn">
-          Import my data (JSON)
-          <input
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) handleImport(file)
-              e.target.value = ''
-            }}
-          />
-        </label>
+        <button className="settings-btn" onClick={() => setShowSettings(true)}>
+          ⚙ Settings
+        </button>
         <p className="version-line">
           Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
         </p>
       </footer>
 
       {showOnboarding && <Onboarding onSampleDay={handleSampleDay} onStartEmpty={dismissOnboarding} />}
+
+      {showSettings && (
+        <SettingsSection
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
+          session={session}
+          onSignOut={() => void signOut()}
+          onExport={doExport}
+          onImport={handleImport}
+          onReplayOnboarding={() => {
+            setShowSettings(false)
+            setShowOnboarding(true)
+          }}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
       {confirmDelete && (
         <div className="overlay" role="dialog" aria-label={confirmDelete.title}>
@@ -1521,6 +1615,107 @@ export default function App() {
 
 /* ---------------- Shared bits ---------------- */
 
+/** Settings lives in one place now: sound, theme, version, your data,
+ *  account, and the tour. It is a full section (overlay), not an eighth
+ *  tab — the tab bar stays at seven, per the mobile-PWA rules. */
+function SettingsSection(props: {
+  soundOn: boolean
+  onToggleSound: () => void
+  session: AuthUser | null
+  onSignOut: () => void
+  onExport: () => void
+  onImport: (file: File) => void
+  onReplayOnboarding: () => void
+  onClose: () => void
+}) {
+  const { soundOn, onToggleSound, session, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const fileRef = useRef<HTMLInputElement>(null)
+  return (
+    <div className="overlay" role="dialog" aria-label="Settings">
+      <div className="rankup-card settings-card">
+        <h2>Settings</h2>
+
+        <h3>Sound</h3>
+        <p className="hint">Original synthesized sounds — no game audio, no files.</p>
+        <button className="btn-primary btn-block" onClick={onToggleSound} aria-pressed={soundOn}>
+          {soundOn ? '♪ Sound on — tap to mute' : '♪ Sound off — tap to unmute'}
+        </button>
+
+        <h3>Theme</h3>
+        <p>
+          <strong>{CURRENT_THEME.label}</strong> — {CURRENT_THEME.blurb}
+        </p>
+        <p className="hint">
+          Coming later:{' '}
+          {PLANNED_THEMES.map((t) => `${t.label} — ${t.blurb}`).join(' · ')}
+        </p>
+
+        <h3>Version</h3>
+        <p>
+          Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
+        </p>
+        <p className="hint">
+          v0.0.1 while the app is still being built; v0.1.0 once the decided feature set is complete.
+        </p>
+
+        <h3>Your data</h3>
+        <p className="hint">
+          Your days live on this device and, when signed in, in your account. Export keeps a copy; import replaces
+          what is here.
+        </p>
+        <div className="settings-row">
+          <button className="btn-primary" onClick={onExport}>
+            Export my data (JSON)
+          </button>
+          <button className="btn-ghost" onClick={() => fileRef.current?.click()}>
+            Import my data (JSON)
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) onImport(file)
+              e.target.value = ''
+            }}
+          />
+        </div>
+
+        <h3>Account</h3>
+        {session ? (
+          <p>
+            Signed in as {session.email}{' '}
+            <button className="btn-ghost" onClick={onSignOut}>
+              Sign out
+            </button>
+          </p>
+        ) : (
+          <p className="hint">Not signed in — use the sign-in form at the top of the app to save your days to an account.</p>
+        )}
+
+        <h3>About</h3>
+        <p className="hint">
+          Take Your Day is a Persona-inspired habit tracker: three slots a day, five social stats, Confidants with
+          Arcana, Mementos requests, Calling Card targets, and a Velvet Room. Original art and sounds only — the
+          Phantom Thieves logo is used for the app icon at the owner&apos;s request. Nothing here is shared with
+          anyone.
+        </p>
+
+        <h3>Need a refresher?</h3>
+        <button className="btn-ghost btn-block" onClick={onReplayOnboarding}>
+          Replay the tour
+        </button>
+
+        <button className="btn-primary btn-block" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function WeatherPicker(props: { weather: Weather; onPick: (w: Weather) => void }) {
   const { weather, onPick } = props
   return (
@@ -1572,16 +1767,29 @@ function TodayTab(props: {
   onSlotAdd: (slot: Slot) => void
   onDeleteTask: (t: Task) => void
   onDeleteJob: (j: Job) => void
+  onFillMyDay: () => void
+  onGoToDeadline: (date: string) => void
   taskFormPreset?: { slot?: Slot; confidantId?: string } | null
   taskFormKey: number
 }) {
-  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSlotAdd, onDeleteTask, onDeleteJob, taskFormPreset, taskFormKey } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey } = props
   const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
   const openTasks = state.tasks.filter((t) => !t.done)
   const season = seasonForDate(todayISO())
   const seasonInfo = SEASON_INFO[season]
   const jobs = state.jobs ?? []
   const yen = state.yen ?? 0
+  // Deadlines due within 3 days, plus overdue ones — compact chips that
+  // jump to the deadline's day in the Calendar.
+  const dueSoon = state.deadlines
+    .filter((d) => {
+      const n = daysUntil(todayISO(), d.date)
+      return n >= 0 && n <= 3
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const overdue = state.deadlines
+    .filter((d) => daysUntil(todayISO(), d.date) < 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
   return (
     <section>
       <h2>Today&apos;s plan</h2>
@@ -1590,9 +1798,35 @@ function TodayTab(props: {
         {yen > 0 && <span className="yen-badge">¥{yen.toLocaleString('en-GB')}</span>}
       </div>
       <WeatherPicker weather={weather} onPick={onWeather} />
+      {(dueSoon.length > 0 || overdue.length > 0) && (
+        <div className="deadline-chips" aria-label="Deadlines coming up">
+          {overdue.map((d) => {
+            const n = -daysUntil(todayISO(), d.date)
+            return (
+              <button key={d.id} className="deadline-chip overdue" onClick={() => onGoToDeadline(d.date)}>
+                ◆ {d.title} — {n} day{n === 1 ? '' : 's'} overdue
+              </button>
+            )
+          })}
+          {dueSoon.map((d) => {
+            const n = daysUntil(todayISO(), d.date)
+            return (
+              <button key={d.id} className="deadline-chip" onClick={() => onGoToDeadline(d.date)}>
+                ◆ {d.title} — {n === 0 ? 'due today!' : `due in ${n} day${n === 1 ? '' : 's'}`}
+              </button>
+            )
+          })}
+        </div>
+      )}
       <p className="hint">
         One activity per slot. {cleared} of 3 slots cleared
         {cleared === 3 ? ' — all slots done.' : '.'}
+      </p>
+      <button className="btn-primary btn-block fill-day-btn" onClick={onFillMyDay}>
+        ✦ Fill my day
+      </button>
+      <p className="hint">
+        Slots open requests into today&apos;s empty slots — soonest first, stats spread out, nothing overwritten.
       </p>
       {SLOTS.map((slot) => {
         const taskId = log.slots[slot.key]
@@ -2229,6 +2463,12 @@ function StatsTab(props: {
   const [kind, setKind] = useState<DowntimeKind>('book')
   const [stat, setStat] = useState<StatKey>('knowledge')
   const [confirmSeason, setConfirmSeason] = useState(false)
+  // Last 14 days of XP, from the completion history. Empty bars are rest
+  // days, not failures — tap a bar for that day's total.
+  const chart = useMemo(() => xpByDay(state, 14, todayISO()), [state])
+  const maxXp = Math.max(...chart.map((d) => d.xp), 1)
+  const [selectedBar, setSelectedBar] = useState<string | null>(null)
+  const selectedDay = chart.find((d) => d.date === selectedBar)
   const open = state.downtime.filter((d) => !d.done)
   const done = state.downtime.filter((d) => d.done)
   const seasonNumber = (state.seasonsCompleted ?? 0) + 1
@@ -2271,6 +2511,34 @@ function StatsTab(props: {
           </div>
         )
       })}
+
+      <h3>Last 14 days</h3>
+      <p className="hint">XP earned each day. Empty bars are rest days, not failures. Tap a bar for its total.</p>
+      <div className="xp-chart" role="group" aria-label="XP earned in the last 14 days">
+        {chart.map((d) => {
+          const height = d.xp === 0 ? 6 : Math.max(12, Math.round((d.xp / maxXp) * 84))
+          return (
+            <button
+              key={d.date}
+              className={`chart-col ${selectedBar === d.date ? 'selected' : ''}`}
+              onClick={() => setSelectedBar(selectedBar === d.date ? null : d.date)}
+              aria-label={`${dayLabel(d.date)} — ${d.xp} XP, ${d.tasks} task${d.tasks === 1 ? '' : 's'}`}
+            >
+              <span className="chart-xp">{d.xp > 0 ? d.xp : ''}</span>
+              <span className={`chart-bar ${d.xp === 0 ? 'empty' : ''}`} style={{ height: `${height}px` }} />
+              <span className="chart-day">{Number(d.date.slice(-2))}</span>
+            </button>
+          )
+        })}
+      </div>
+      {selectedDay && (
+        <p className="chart-detail">
+          {dayLabel(selectedDay.date)} —{' '}
+          {selectedDay.xp === 0
+            ? 'no XP that day. A rest day, not a failure.'
+            : `${selectedDay.xp} XP · ${selectedDay.tasks} task${selectedDay.tasks === 1 ? '' : 's'} finished`}
+        </p>
+      )}
 
       <h3>Downtime</h3>
       <p className="hint">
