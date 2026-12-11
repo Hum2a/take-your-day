@@ -12,6 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ADULT_TEMPLATES,
   applyConfidantPointsWithGates,
   arcanaStat,
   buildCompendium,
@@ -22,6 +23,7 @@ import {
   confidantAbilities,
   confidantPointsFor,
   CONFIDANT_POINTS_PER_RANK,
+  dayFraming,
   daysSinceLastSeen,
   deleteConfidantFromState,
   deleteDeadlineFromState,
@@ -39,8 +41,10 @@ import {
   isAllOutAttack,
   isConfidantStale,
   isOutdoorBlocked,
+  isWorkday,
   MAX_CONFIDANT_RANK,
   newGamePlusXp,
+  normalizeWorkdays,
   NG_PLUS_HEAD_START_XP,
   rankUpsFromXp,
   restoreConfidantFromState,
@@ -50,9 +54,12 @@ import {
   rolloverRecurring,
   sampleDay,
   seasonForDate,
+  slotLabel,
   statRank,
   TARGET_CLEAR_XP,
   targetIsComplete,
+  taskInputFromTemplate,
+  type AdultTemplate,
   tasksAtLocation,
   taskXp,
   upcomingEvents,
@@ -71,6 +78,7 @@ import {
   isOnboarded,
   loadLocal,
   markOnboarded,
+  normalizeState,
   pullFromApi,
   pushToApi,
   requestMagicLink,
@@ -88,7 +96,7 @@ import {
   addDaysISO,
   daysUntil,
   DEFAULT_LOCATIONS,
-  emptyState,
+  LIFE_STAGES,
   SEASON_INFO,
   SLOTS,
   STATS,
@@ -105,6 +113,7 @@ import {
   type DowntimeItem,
   type DowntimeKind,
   type Job,
+  type LifeStage,
   type Location,
   type PlannedEvent,
   type Recurrence,
@@ -193,6 +202,8 @@ export default function App() {
       locations: withDefaultLocations(loaded.locations),
       seasonsCompleted: loaded.seasonsCompleted ?? 0,
       lastSeasonStart: loaded.lastSeasonStart ?? loaded.createdAt.slice(0, 10),
+      lifeStage: loaded.lifeStage,
+      workdays: normalizeWorkdays(loaded.workdays),
     }
   })
   const [tab, setTab] = useState<Tab>('today')
@@ -440,7 +451,7 @@ export default function App() {
         pushEnabledRef.current = false
         return
       }
-      setState({ ...emptyState(), ...remote.state })
+      setState(normalizeState(remote.state))
       setPushEnabled(true)
       pushEnabledRef.current = true
       setSync('synced')
@@ -514,21 +525,49 @@ export default function App() {
     pushToast(ok ? 'Synced' : 'Still offline — saved on this device')
   }
 
-  /** Onboarding choices. */
-  function dismissOnboarding() {
+  /** Onboarding choices. The life stage is saved either way; the sample
+   *  day is seeded to match it. */
+  function dismissOnboarding(lifeStage: LifeStage) {
+    setState((s) => ({ ...s, lifeStage, workdays: normalizeWorkdays(s.workdays) }))
     markOnboarded()
     setShowOnboarding(false)
   }
 
-  function handleSampleDay() {
-    const sample = sampleDay(today)
+  function handleSampleDay(lifeStage: LifeStage) {
+    const sample = sampleDay(today, lifeStage)
     setState((s) => ({
       ...s,
+      lifeStage,
+      workdays: normalizeWorkdays(s.workdays),
       tasks: [...s.tasks, ...sample.tasks],
       confidants: [...s.confidants, ...sample.confidants],
     }))
-    dismissOnboarding()
+    markOnboarded()
+    setShowOnboarding(false)
     pushToast('Sample day added — delete anything you don’t want')
+  }
+
+  function setLifeStage(lifeStage: LifeStage) {
+    setState((s) => ({ ...s, lifeStage }))
+    pushToast(`Life stage set to ${LIFE_STAGES.find((x) => x.key === lifeStage)?.label}`)
+  }
+
+  function toggleWorkday(day: number) {
+    setState((s) => {
+      const current = normalizeWorkdays(s.workdays)
+      return {
+        ...s,
+        workdays: current.includes(day) ? current.filter((d) => d !== day) : [...current, day].sort(),
+      }
+    })
+  }
+
+  function addTemplate(template: AdultTemplate) {
+    if (state.tasks.some((t) => !t.done && t.title === template.title)) {
+      pushToast(`“${template.title}” is already an open request`)
+      return
+    }
+    addTask(taskInputFromTemplate(template), `${template.title} added to Mementos`)
   }
 
   const today = todayISO()
@@ -676,7 +715,7 @@ export default function App() {
     if (toastOverride === undefined) {
       pushToast(
         task.slot
-          ? `Added to ${SLOTS.find((s) => s.key === task.slot)?.label}`
+          ? `Added to ${slotLabel(task.slot, state.lifeStage)}`
           : task.freeAction
             ? 'Free action added — it uses no slot'
             : 'Added to Mementos',
@@ -699,7 +738,7 @@ export default function App() {
   function addJob(input: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) {
     const job: Job = { id: uid(), createdAt: new Date().toISOString(), ...input }
     setState((s) => ({ ...s, jobs: [...(s.jobs ?? []), job] }))
-    pushToast(`Job added — schedule a shift from Today`)
+    pushToast(state.lifeStage === 'nine-to-five' ? 'Work added — log a workday from Today' : 'Job added — schedule a shift from Today')
   }
 
   /** Later tier: schedule one shift of a job into a time slot today. The
@@ -707,7 +746,7 @@ export default function App() {
    *  all work exactly as they do for any other task. */
   function scheduleShift(job: Job, slot: Slot) {
     addTask({
-      title: `${job.title} shift`,
+      title: state.lifeStage === 'nine-to-five' ? `${job.title} workday` : `${job.title} shift`,
       stats: job.stats,
       difficulty: 'normal',
       slot,
@@ -980,12 +1019,15 @@ export default function App() {
   }
 
   function deleteJob(id: string, title: string) {
+    const nineToFive = state.lifeStage === 'nine-to-five'
     askDelete(
-      'Delete this job?',
-      `“${title}” goes, along with any shifts not yet worked. Completed shifts stay in your history, and their yen stays earned.`,
+      nineToFive ? 'Delete this work?' : 'Delete this job?',
+      nineToFive
+        ? `“${title}” goes, along with any workdays not yet logged. Completed workdays stay in your history, and their pay stays earned.`
+        : `“${title}” goes, along with any shifts not yet worked. Completed shifts stay in your history, and their yen stays earned.`,
       () => {
         setState((s) => deleteJobFromState(s, id))
-        pushToast('Job deleted')
+        pushToast(nineToFive ? 'Work deleted' : 'Job deleted')
       },
     )
   }
@@ -1038,14 +1080,14 @@ export default function App() {
         days: { ...s.days, [today]: { ...log, slots: { ...log.slots, [free.key]: task.id } } },
       }
     })
-    pushToast(`Slotted into ${free.label}`)
+    pushToast(`Slotted into ${slotLabel(free.key, state.lifeStage)}`)
   }
 
   /** Fill my day: slot open requests into today's empty slots — soonest
    *  first, stats spread out, nothing overwritten, nothing gate-blocked
    *  (see fillMyDay in logic.ts). One tap, one toast saying what filled. */
   function fillMyDay() {
-    const result = computeFillMyDay(state, today, weather)
+    const result = computeFillMyDay(state, today, weather, { lifeStage: state.lifeStage, workdays: state.workdays })
     if (result.filled.length === 0) {
       const anyEmpty = SLOTS.some((s) => !todaysLog.slots[s.key])
       pushToast(anyEmpty ? 'Nothing to fill with — no open requests fit today' : 'All 3 slots are full today')
@@ -1060,7 +1102,7 @@ export default function App() {
       })
       return { ...s, tasks, days }
     })
-    const labels = result.filled.map((k) => SLOTS.find((s) => s.key === k)?.label).join(' + ')
+    const labels = result.filled.map((k) => slotLabel(k, state.lifeStage)).join(' + ')
     pushToast(`Filled ${labels}`)
     playSound('menuBlip')
   }
@@ -1287,6 +1329,7 @@ export default function App() {
             onDeleteTarget={(t) => deleteTarget(t.id, t.title)}
             onDeleteLocation={(l) => deleteLocation(l.id, l.name)}
             onSlotTask={slotTask}
+            onAddTemplate={addTemplate}
             taskFormPreset={taskFormPreset}
             taskFormKey={taskFormKey}
           />
@@ -1351,10 +1394,16 @@ export default function App() {
         </p>
       </footer>
 
-      {showOnboarding && <Onboarding onSampleDay={handleSampleDay} onStartEmpty={dismissOnboarding} />}
+      {showOnboarding && (
+        <Onboarding initialLifeStage={state.lifeStage} onSampleDay={handleSampleDay} onStartEmpty={dismissOnboarding} />
+      )}
 
       {showSettings && (
         <SettingsSection
+          lifeStage={state.lifeStage}
+          workdays={normalizeWorkdays(state.workdays)}
+          onLifeStage={setLifeStage}
+          onToggleWorkday={toggleWorkday}
           soundOn={soundOn}
           onToggleSound={toggleSound}
           session={session}
@@ -1439,7 +1488,7 @@ export default function App() {
                   onClick={() => {
                     const remote = pendingRemote.current
                     pendingRemote.current = null
-                    if (remote) setState({ ...emptyState(), ...remote })
+                    if (remote) setState(normalizeState(remote))
                     setAccountPrompt(null)
                     setPushEnabled(true)
                   }}
@@ -1619,6 +1668,10 @@ export default function App() {
  *  account, and the tour. It is a full section (overlay), not an eighth
  *  tab — the tab bar stays at seven, per the mobile-PWA rules. */
 function SettingsSection(props: {
+  lifeStage?: LifeStage
+  workdays: number[]
+  onLifeStage: (stage: LifeStage) => void
+  onToggleWorkday: (day: number) => void
   soundOn: boolean
   onToggleSound: () => void
   session: AuthUser | null
@@ -1628,12 +1681,62 @@ function SettingsSection(props: {
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { soundOn, onToggleSound, session, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, session, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
       <div className="rankup-card settings-card">
         <h2>Settings</h2>
+
+        <h3>Life stage</h3>
+        <p className="hint">
+          Frames the day around real life — slot names, sample tasks, adult-life templates and how Fill my
+          day shapes a workday. Nothing else changes.
+        </p>
+        <label>
+          Life stage
+          <select
+            value={lifeStage ?? ''}
+            onChange={(e) => {
+              if (e.target.value) onLifeStage(e.target.value as LifeStage)
+            }}
+          >
+            <option value="">Not set — Morning / Afternoon / Evening</option>
+            {LIFE_STAGES.map((stage) => (
+              <option key={stage.key} value={stage.key}>
+                {stage.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {lifeStage && <p className="hint">{LIFE_STAGES.find((x) => x.key === lifeStage)?.blurb}</p>}
+
+        <h3>Workdays</h3>
+        <p className="hint">
+          Days treated as work or class days. Today is framed around them, and Fill my day keeps those days
+          light around the job. Days off fill freely.
+        </p>
+        <div className="workday-row" role="group" aria-label="Workdays">
+          {[
+            [1, 'Mon'],
+            [2, 'Tue'],
+            [3, 'Wed'],
+            [4, 'Thu'],
+            [5, 'Fri'],
+            [6, 'Sat'],
+            [7, 'Sun'],
+          ].map(([day, label]) => (
+            <button
+              key={day}
+              type="button"
+              className={`workday-btn ${workdays.includes(day as number) ? 'active' : ''}`}
+              aria-pressed={workdays.includes(day as number)}
+              onClick={() => onToggleWorkday(day as number)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
 
         <h3>Sound</h3>
         <p className="hint">Original synthesized sounds — no game audio, no files.</p>
@@ -1779,6 +1882,9 @@ function TodayTab(props: {
   const seasonInfo = SEASON_INFO[season]
   const jobs = state.jobs ?? []
   const yen = state.yen ?? 0
+  const nineToFive = state.lifeStage === 'nine-to-five'
+  const framing = dayFraming(state.lifeStage, todayISO(), state.workdays)
+  const workToday = !!state.lifeStage && isWorkday(todayISO(), state.workdays)
   // Deadlines due within 3 days, plus overdue ones — compact chips that
   // jump to the deadline's day in the Calendar.
   const dueSoon = state.deadlines
@@ -1795,8 +1901,14 @@ function TodayTab(props: {
       <h2>Today&apos;s plan</h2>
       <div className="season-banner">
         <strong>{seasonInfo.label}</strong> — {seasonInfo.blurb}
-        {yen > 0 && <span className="yen-badge">¥{yen.toLocaleString('en-GB')}</span>}
+        {yen > 0 && <span className="yen-badge">{nineToFive ? 'Pay ' : ''}¥{yen.toLocaleString('en-GB')}</span>}
       </div>
+      {framing && (
+        <p className="life-stage-banner">
+          <strong>{workToday && state.lifeStage !== 'shift-work' && state.lifeStage !== 'freelance' ? '◆' : '✦'}</strong>{' '}
+          {framing}
+        </p>
+      )}
       <WeatherPicker weather={weather} onPick={onWeather} />
       {(dueSoon.length > 0 || overdue.length > 0) && (
         <div className="deadline-chips" aria-label="Deadlines coming up">
@@ -1826,19 +1938,21 @@ function TodayTab(props: {
         ✦ Fill my day
       </button>
       <p className="hint">
-        Slots open requests into today&apos;s empty slots — soonest first, stats spread out, nothing overwritten.
+        {workToday && state.lifeStage && state.lifeStage !== 'shift-work' && state.lifeStage !== 'freelance'
+          ? 'Workday shape: energising before work, light at lunch, home and admin after work. Nothing overwritten.'
+          : 'Slots open requests into today’s empty slots — soonest first, stats spread out, nothing overwritten.'}
       </p>
       {SLOTS.map((slot) => {
         const taskId = log.slots[slot.key]
         const task = tasks.find((t) => t.id === taskId)
         return (
           <div key={slot.key} className="slot-card">
-            <div className="slot-label">{slot.label}</div>
+            <div className="slot-label">{slotLabel(slot.key, state.lifeStage)}</div>
             {task ? (
               <TaskRow task={task} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />
             ) : (
               <button className="slot-empty-btn" onClick={() => onSlotAdd(slot.key)}>
-                ＋ Add to {slot.label}
+                ＋ Add to {slotLabel(slot.key, state.lifeStage)}
               </button>
             )}
           </div>
@@ -1868,11 +1982,11 @@ function TodayTab(props: {
         const task = state.tasks.find((t) => t.id === taskId)
         return (
           <div key={slot.key} className="slot-card tomorrow-slot">
-            <div className="slot-label">{slot.label}</div>
+            <div className="slot-label">{slotLabel(slot.key, state.lifeStage)}</div>
             <select
               value={taskId ?? ''}
               onChange={(e) => onPlanTomorrow(slot.key, e.target.value)}
-              aria-label={`Tomorrow ${slot.label}`}
+              aria-label={`Tomorrow ${slotLabel(slot.key, state.lifeStage)}`}
             >
               <option value="">Nothing planned</option>
               {openTasks.map((t) => (
@@ -1884,24 +1998,38 @@ function TodayTab(props: {
         )
       })}
 
-      <h3>Part-time jobs</h3>
+      <h3>{nineToFive ? 'Work' : 'Part-time jobs'}</h3>
       <p className="hint">
-        Work a shift in a slot: it trains stats and pays fake yen. Yen is a score for now — it buys nothing yet.
+        {nineToFive
+          ? 'Log a workday in a slot: it trains stats and earns pay. Pay is a score for now — it buys nothing yet.'
+          : 'Work a shift in a slot: it trains stats and pays fake yen. Yen is a score for now — it buys nothing yet.'}
         {yen > 0 ? ` You have ¥${yen.toLocaleString('en-GB')}.` : ''}
       </p>
-      {jobs.length === 0 && <p className="hint">No jobs yet. Add one below — the café, the shop, the library desk.</p>}
+      {jobs.length === 0 && (
+        <p className="hint">
+          {nineToFive ? 'No work set up yet. Add it below.' : 'No jobs yet. Add one below — the café, the shop, the library desk.'}
+        </p>
+      )}
       {jobs.map((job) => (
-        <JobRow key={job.id} job={job} log={log} onScheduleShift={onScheduleShift} onDelete={onDeleteJob} />
+        <JobRow
+          key={job.id}
+          job={job}
+          log={log}
+          lifeStage={state.lifeStage}
+          onScheduleShift={onScheduleShift}
+          onDelete={onDeleteJob}
+        />
       ))}
-      <AddJobForm onAdd={onAddJob} />
+      <AddJobForm onAdd={onAddJob} lifeStage={state.lifeStage} />
 
       <AddTaskForm key={taskFormKey} state={state} onAdd={onAdd} preset={taskFormPreset} />
     </section>
   )
 }
 
-function JobRow(props: { job: Job; log: DayLog; onScheduleShift: (job: Job, slot: Slot) => void; onDelete?: (job: Job) => void }) {
-  const { job, log, onScheduleShift, onDelete } = props
+function JobRow(props: { job: Job; log: DayLog; lifeStage?: LifeStage; onScheduleShift: (job: Job, slot: Slot) => void; onDelete?: (job: Job) => void }) {
+  const { job, log, lifeStage, onScheduleShift, onDelete } = props
+  const nineToFive = lifeStage === 'nine-to-five'
   const [slot, setSlot] = useState<Slot>('afternoon')
   void log // The shift lands in the chosen slot via addTask; the slot card shows it.
   return (
@@ -1909,27 +2037,27 @@ function JobRow(props: { job: Job; log: DayLog; onScheduleShift: (job: Job, slot
       <div className="task-main">
         <strong>{job.title}</strong>
         <span className="task-meta">
-          {job.workplace} · ¥{job.yenPerShift} per shift · {job.stats.map(statLabel).join(' + ')} +1 XP each
+          {job.workplace} · ¥{job.yenPerShift} {nineToFive ? 'pay per workday' : 'per shift'} · {job.stats.map(statLabel).join(' + ')} +1 XP each
         </span>
       </div>
       <select
         value={slot}
         onChange={(e) => setSlot(e.target.value as Slot)}
-        aria-label={`Shift slot for ${job.title}`}
+        aria-label={`${nineToFive ? 'Workday' : 'Shift'} slot for ${job.title}`}
         className="shift-slot-select"
       >
         {SLOTS.map((s) => (
-          <option key={s.key} value={s.key}>{s.label}</option>
+          <option key={s.key} value={s.key}>{slotLabel(s.key, lifeStage)}</option>
         ))}
       </select>
       <div className="task-actions">
-        <button className="btn-primary btn-small" onClick={() => onScheduleShift(job, slot)}>Work a shift</button>
+        <button className="btn-primary btn-small" onClick={() => onScheduleShift(job, slot)}>{nineToFive ? 'Log workday' : 'Work a shift'}</button>
         {onDelete && (
           <button
             className="btn-ghost btn-small delete-btn"
             onClick={() => onDelete(job)}
             aria-label={`Delete ${job.title}`}
-            title="Delete this job"
+            title={nineToFive ? 'Delete this work' : 'Delete this job'}
           >
             × Delete
           </button>
@@ -1939,8 +2067,9 @@ function JobRow(props: { job: Job; log: DayLog; onScheduleShift: (job: Job, slot
   )
 }
 
-function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) => void }) {
-  const { onAdd } = props
+function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) => void; lifeStage?: LifeStage }) {
+  const { onAdd, lifeStage } = props
+  const nineToFive = lifeStage === 'nine-to-five'
   const [title, setTitle] = useState('')
   const [workplace, setWorkplace] = useState('')
   const [yen, setYen] = useState('500')
@@ -1957,18 +2086,28 @@ function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenP
 
   return (
     <form className="form-card" onSubmit={submit}>
-      <h3>Add a part-time job</h3>
+      <h3>{nineToFive ? 'Add your work' : 'Add a part-time job'}</h3>
       <label>
-        Job
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Barista" required />
+        {nineToFive ? 'Role' : 'Job'}
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={nineToFive ? 'e.g. Software engineer' : 'e.g. Barista'}
+          required
+        />
       </label>
       <label>
         Workplace
-        <input value={workplace} onChange={(e) => setWorkplace(e.target.value)} placeholder="e.g. The café on the corner" required />
+        <input
+          value={workplace}
+          onChange={(e) => setWorkplace(e.target.value)}
+          placeholder={nineToFive ? 'e.g. The office / remote' : 'e.g. The café on the corner'}
+          required
+        />
       </label>
       <div className="form-row">
         <label>
-          Yen per shift
+          {nineToFive ? 'Pay per workday (¥)' : 'Yen per shift'}
           <input type="number" min="0" value={yen} onChange={(e) => setYen(e.target.value)} required />
         </label>
         <label>
@@ -1980,7 +2119,7 @@ function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenP
           </select>
         </label>
       </div>
-      <button className="btn-primary btn-block" type="submit">Add job</button>
+      <button className="btn-primary btn-block" type="submit">{nineToFive ? 'Add work' : 'Add job'}</button>
     </form>
   )
 }
@@ -2013,10 +2152,11 @@ function MementosTab(props: {
   onDeleteTarget: (t: Target) => void
   onDeleteLocation: (l: Location) => void
   onSlotTask: (t: Task) => void
+  onAddTemplate: (t: AdultTemplate) => void
   taskFormPreset?: { slot?: Slot; confidantId?: string } | null
   taskFormKey: number
 }) {
-  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onDeleteLocation, onSlotTask, taskFormPreset, taskFormKey } = props
+  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey } = props
   const [spotFilter, setSpotFilter] = useState<string | null>(null)
   const [newSpotName, setNewSpotName] = useState('')
   const [newSpotIcon, setNewSpotIcon] = useState('📍')
@@ -2112,6 +2252,30 @@ function MementosTab(props: {
           <div className="xp-fill" style={{ width: `${((weeklyRecurring % 5) / 5) * 100}%` }} />
         </div>
       </div>
+
+      {state.lifeStage && (
+        <>
+          <h3>Adult-life admin</h3>
+          <p className="hint">One tap adds an ordinary request with sensible defaults. Delete or change it any time.</p>
+          <div className="template-grid">
+            {ADULT_TEMPLATES.map((template) => (
+              <button
+                key={template.id}
+                type="button"
+                className="template-btn"
+                onClick={() => onAddTemplate(template)}
+                title={template.blurb}
+              >
+                <strong>＋ {template.title}</strong>
+                <span>
+                  {template.stats.map(statLabel).join(' + ')}
+                  {template.freeAction ? ' · free action' : template.recurring ? ` · ${template.recurring}` : ''}
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       <h3>Calling Card targets</h3>
       {state.targets.length === 0 && (
@@ -2261,12 +2425,12 @@ function TaskRow(props: {
         <span className="task-meta">
           {statLabels} · +{xp} XP{rainBonus ? ' +1 rain' : ''}{task.difficulty === 'hard' ? ' (hard)' : ''}
           {confidant ? ` · ♥ ${confidant.name}` : ''}
-          {task.slot ? ` · ${SLOTS.find((s) => s.key === task.slot)?.label}` : ''}
+          {task.slot ? ` · ${slotLabel(task.slot, state.lifeStage)}` : ''}
           {task.freeAction ? ' · Free action' : ''}
           {task.recurring && task.recurring !== 'none' ? ` · ${task.recurring}` : ''}
           {task.setting === 'outdoor' ? ' · Outdoors' : task.setting === 'indoor' ? ' · Indoors' : ''}
           {task.fusedFrom ? ' · Fused' : ''}
-          {task.yen ? ` · ¥${task.yen}` : ''}
+          {task.yen ? ` · ${state.lifeStage === 'nine-to-five' ? 'pay ' : ''}¥${task.yen}` : ''}
           {locationName ? ` · 📍 ${locationName}` : ''}
         </span>
         {blocked && <span className="blocked-note">☂ Blocked today — it is raining. Indoor tasks earn +1 XP instead.</span>}
@@ -2397,7 +2561,7 @@ function AddTaskForm(props: {
               <select value={slot} onChange={(e) => setSlot(e.target.value)} disabled={freeAction}>
                 <option value="">No slot</option>
                 {SLOTS.map((s) => (
-                  <option key={s.key} value={s.key}>{s.label}</option>
+                  <option key={s.key} value={s.key}>{slotLabel(s.key, state.lifeStage)}</option>
                 ))}
               </select>
             </label>

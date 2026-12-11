@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ADULT_TEMPLATES,
   applyConfidantPoints,
   applyConfidantPointsWithGates,
   arcanaStat,
@@ -9,6 +10,7 @@ import {
   captureTaskDelete,
   confidantAbilities,
   confidantPointsFor,
+  dayFraming,
   daysSinceLastSeen,
   deleteConfidantFromState,
   deleteDeadlineFromState,
@@ -23,9 +25,12 @@ import {
   hasRainBonus,
   isAllOutAttack,
   isConfidantStale,
+  isLifeStage,
+  isWorkday,
   isOutdoorBlocked,
   jobShiftRewards,
   newGamePlusXp,
+  normalizeWorkdays,
   rankUpsFromXp,
   restoreConfidantFromState,
   restoreDeadlineFromState,
@@ -34,8 +39,10 @@ import {
   rolloverRecurring,
   sampleDay,
   seasonForDate,
+  slotLabel,
   statRank,
   targetIsComplete,
+  taskInputFromTemplate,
   taskXp,
   tasksAtLocation,
   upcomingEvents,
@@ -640,5 +647,89 @@ describe('batch 2: undo for deletes', () => {
     const withLate = { ...noDeadline, deadlines: [{ id: 'd2', title: 'Later', date: '2026-12-25' }] }
     const restoredDl = restoreDeadlineFromState(withLate, { id: 'd1', title: 'Exam', date: '2026-12-20' })
     expect(restoredDl.deadlines.map((d) => d.id)).toEqual(['d1', 'd2'])
+  })
+})
+
+
+describe('adult life: life stages and workdays', () => {
+  it('labels slots per life stage and keeps original labels when unset', () => {
+    expect(slotLabel('morning')).toBe('Morning')
+    expect(slotLabel('afternoon')).toBe('Afternoon')
+    expect(slotLabel('morning', 'nine-to-five')).toBe('Before work')
+    expect(slotLabel('afternoon', 'nine-to-five')).toBe('Work + lunch')
+    expect(slotLabel('evening', 'nine-to-five')).toBe('After work')
+    expect(slotLabel('afternoon', 'student')).toBe('Classes')
+    expect(slotLabel('morning', 'shift-work')).toBe('Morning')
+    expect(isLifeStage('nine-to-five')).toBe(true)
+    expect(isLifeStage('retired')).toBe(false)
+  })
+
+  it('normalises workdays and checks ISO weekdays', () => {
+    expect(normalizeWorkdays(undefined)).toEqual([1, 2, 3, 4, 5])
+    expect(normalizeWorkdays([5, 1, 1, 9, 'x'])).toEqual([1, 5])
+    expect(normalizeWorkdays([])).toEqual([])
+    expect(isWorkday('2026-12-11')).toBe(true) // Friday
+    expect(isWorkday('2026-12-12')).toBe(false) // Saturday
+    expect(isWorkday('2026-12-12', [6])).toBe(true)
+  })
+
+  it('frames workdays, days off and variable hours without punishing rest', () => {
+    expect(dayFraming(undefined, '2026-12-11')).toBeNull()
+    expect(dayFraming('nine-to-five', '2026-12-11')).toBe('Workday — small wins around the job.')
+    expect(dayFraming('nine-to-five', '2026-12-12')).toBe('Day off — the day is yours.')
+    expect(dayFraming('student', '2026-12-11')).toContain('Class day')
+    expect(dayFraming('shift-work', '2026-12-11')).toContain('Variable hours')
+    expect(dayFraming('freelance', '2026-12-12')).toContain('Variable hours')
+  })
+
+  it('seeds a 9-5 sample day and keeps the original sample when unset', () => {
+    const work = sampleDay('2026-12-11', 'nine-to-five')
+    expect(work.tasks.map((t) => t.title)).toEqual([
+      'Gym before work',
+      'Walk at lunch with Maya',
+      'Cook something proper',
+    ])
+    expect(work.tasks.map((t) => t.slot)).toEqual(['morning', 'afternoon', 'evening'])
+    expect(work.tasks[1].confidantId).toBe(work.confidants[0].id)
+    expect(sampleDay('2026-12-11').tasks.map((t) => t.title)).toEqual([
+      'Go for a morning run',
+      'Read 20 pages with Maya',
+      'Cook something new',
+    ])
+  })
+
+  it('turns adult templates into ordinary request inputs', () => {
+    expect(ADULT_TEMPLATES.map((t) => t.title)).toEqual([
+      'Pay bills',
+      'Grocery shop',
+      'Laundry',
+      'Book an appointment',
+      'Clean the flat',
+      'Call family',
+      'Meal prep',
+      'Admin hour',
+    ])
+    const call = ADULT_TEMPLATES.find((t) => t.id === 'call-family')!
+    expect(taskInputFromTemplate(call)).toMatchObject({
+      title: 'Call family',
+      stats: ['kindness'],
+      freeAction: true,
+    })
+  })
+
+  it('shapes Fill my day around a 9-5 workday but not a day off', () => {
+    const s = emptyState()
+    s.tasks = [
+      { id: 'hard', title: 'Hard project', stats: ['knowledge'], difficulty: 'hard', done: false },
+      { id: 'lunch', title: 'Walk at lunch', stats: ['kindness'], difficulty: 'normal', done: false },
+      { id: 'gym', title: 'Gym before work', stats: ['guts'], difficulty: 'normal', done: false },
+      { id: 'cook', title: 'Cook something proper', stats: ['proficiency'], difficulty: 'normal', done: false, setting: 'indoor' },
+    ]
+    const workday = fillMyDay(s, '2026-12-11', 'sunny', { lifeStage: 'nine-to-five' })
+    expect(workday.slots).toEqual({ morning: 'gym', afternoon: 'lunch', evening: 'cook' })
+    const dayOff = fillMyDay(s, '2026-12-12', 'sunny', { lifeStage: 'nine-to-five' })
+    expect(dayOff.slots).not.toEqual(workday.slots) // original stat-spread order wins
+    const unset = fillMyDay(s, '2026-12-11', 'sunny')
+    expect(unset.slots).toEqual(dayOff.slots)
   })
 })

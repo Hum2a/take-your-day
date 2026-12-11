@@ -1,13 +1,16 @@
-// First-run onboarding: three short steps that explain the loop, then a
-// choice — try a sample day (seeds example tasks + one sample Confidant,
-// all deletable) or start empty. Persona-styled, reusing the rank-up
-// card. The "seen it" flag lives outside the synced state (see store.ts).
+// First-run onboarding: three short steps that explain the loop, a
+// life-stage choice so the day can be framed around real adult life,
+// then a choice — try a sample day (seeds example tasks + one sample
+// Confidant, all deletable) or start empty. Persona-styled, reusing the
+// rank-up card. The "seen it" flag lives outside the synced state (see
+// store.ts); the life stage itself is saved in AppState.
 import { useState } from 'react'
+import { LIFE_STAGES, type LifeStage } from '../lib/types'
 
 const STEPS = [
   {
     title: 'Your day has three slots',
-    body: 'Morning, Afternoon, Evening. One thing in each — that is the whole day. A quick call or a ten-minute tidy is a free action: it never uses a slot.',
+    body: 'Morning, Afternoon, Evening — or, if you work a 9–5, Before work, Work + lunch, After work. One thing in each is the whole day. A quick call or a ten-minute tidy is a free action: it never uses a slot.',
   },
   {
     title: 'Finish things, earn XP',
@@ -20,30 +23,70 @@ const STEPS = [
 ]
 
 export function Onboarding(props: {
-  onSampleDay: () => void
-  onStartEmpty: () => void
+  initialLifeStage?: LifeStage
+  onSampleDay: (lifeStage: LifeStage) => void
+  onStartEmpty: (lifeStage: LifeStage) => void
 }) {
-  const { onSampleDay, onStartEmpty } = props
+  const { initialLifeStage, onSampleDay, onStartEmpty } = props
   const [step, setStep] = useState(0)
-  const last = step === STEPS.length - 1
+  const [lifeStage, setLifeStage] = useState<LifeStage>(initialLifeStage ?? 'nine-to-five')
+  const choosingStage = step === STEPS.length
+  const last = step === STEPS.length + 1
+  const totalSteps = STEPS.length + 2
+
   return (
     <div className="overlay" role="dialog" aria-label="Welcome to Take Your Day">
       <div className="rankup-card onboarding-card">
         <div className="starburst" aria-hidden="true">★</div>
         <p className="onboarding-kicker">Take Your Day — a quick tour</p>
-        <h2 className="onboarding-title">{STEPS[step].title}</h2>
-        <p>{STEPS[step].body}</p>
+        {choosingStage ? (
+          <>
+            <h2 className="onboarding-title">What does your week look like?</h2>
+            <p>
+              This only changes the framing — slot names, sample tasks and how Fill my day shapes a
+              workday. You can change it any time in Settings.
+            </p>
+            <div className="life-stage-options" role="group" aria-label="Life stage">
+              {LIFE_STAGES.map((stage) => (
+                <button
+                  key={stage.key}
+                  type="button"
+                  className={`life-stage-option ${lifeStage === stage.key ? 'active' : ''}`}
+                  aria-pressed={lifeStage === stage.key}
+                  onClick={() => setLifeStage(stage.key)}
+                >
+                  <strong>{stage.label}</strong>
+                  <span>{stage.blurb}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : last ? (
+          <>
+            <h2 className="onboarding-title">Start with a sample day?</h2>
+            <p>
+              We can seed three example requests shaped for a{' '}
+              {LIFE_STAGES.find((s) => s.key === lifeStage)?.label.toLowerCase()} day, plus one sample
+              Confidant. Or start with a clean board.
+            </p>
+          </>
+        ) : (
+          <>
+            <h2 className="onboarding-title">{STEPS[step].title}</h2>
+            <p>{STEPS[step].body}</p>
+          </>
+        )}
         <div className="onboarding-dots" aria-hidden="true">
-          {STEPS.map((_, i) => (
+          {Array.from({ length: totalSteps }, (_, i) => (
             <span key={i} className={i === step ? 'active' : ''} />
           ))}
         </div>
         {last ? (
           <>
-            <button className="btn-primary btn-block" onClick={onSampleDay}>
+            <button className="btn-primary btn-block" onClick={() => onSampleDay(lifeStage)}>
               Try a sample day
             </button>
-            <button className="btn-ghost btn-block" onClick={onStartEmpty}>
+            <button className="btn-ghost btn-block" onClick={() => onStartEmpty(lifeStage)}>
               Start empty
             </button>
             <p className="rankup-sub">
