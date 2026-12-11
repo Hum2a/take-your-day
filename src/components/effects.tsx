@@ -24,6 +24,7 @@ import { IconWrapper, getVariants, useAnimateIconContext, type IconProps } from 
 import { animate, motion, useReducedMotion, type Variants } from 'motion/react'
 import { formatTickerValue, odometerDigits, scrambleTextAt } from './effects-helpers'
 import { normalizeThemeId, THEMES, type ThemeId } from '../lib/themes'
+import { loadSeasonalEnabled, seasonalEventForDate, seasonPreviewFromSearch } from '../lib/seasonal'
 
 /** The active theme, read from the `data-theme` attribute the App sets on
  *  <html>. Effects that draw with JS colours (confetti, highlighter)
@@ -309,6 +310,11 @@ async function fireStarConfetti(): Promise<void> {
   if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const { default: confetti } = await import('canvas-confetti')
   const star = confetti.shapeFromText({ text: '★', scalar: 1.35 })
+  // Seasonal palette/variant inside a window (unless toggled off);
+  // the ?season= preview counts too, so it can be tried out of season.
+  const seasonal = loadSeasonalEnabled()
+    ? (seasonPreviewFromSearch(window.location.search) ?? seasonalEventForDate(new Date()))
+    : null
   const base = {
     particleCount: 42,
     spread: 78,
@@ -316,9 +322,17 @@ async function fireStarConfetti(): Promise<void> {
     gravity: 0.92,
     scalar: 1.05,
     shapes: [star, 'square'] as confetti.Shape[],
-    colors: THEMES[activeThemeId()].confettiColors,
+    colors: seasonal ? seasonal.confettiColors : THEMES[activeThemeId()].confettiColors,
     disableForReducedMotion: true,
     zIndex: 120,
+  }
+  if (seasonal?.fireworks) {
+    // New Year: high round bursts, like fireworks over the rooftops.
+    const burst = { ...base, particleCount: 55, spread: 360, startVelocity: 30, gravity: 0.7, shapes: ['circle', star] as confetti.Shape[] }
+    void confetti({ ...burst, origin: { x: 0.28, y: 0.32 } })
+    window.setTimeout(() => void confetti({ ...burst, origin: { x: 0.72, y: 0.24 } }), 220)
+    window.setTimeout(() => void confetti({ ...burst, particleCount: 40, origin: { x: 0.5, y: 0.42 } }), 440)
+    return
   }
   void confetti({ ...base, origin: { x: 0.18, y: 0.72 }, angle: 62 })
   void confetti({ ...base, origin: { x: 0.82, y: 0.72 }, angle: 118 })

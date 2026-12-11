@@ -43,6 +43,32 @@ the default, so existing users see no change):
 The registry lives in `src/lib/themes.ts`; the App applies the choice as
 `data-theme` on `<html>` and the token sets scope in `src/index.css`.
 
+## Seasonal events + midnight eggs
+
+Calendar flavour layered over the active theme (`src/lib/seasonal.ts`,
+decor/overlays in `src/components/Seasonal.tsx`), derived from the local
+date and never stored in the synced state. **Christmas** (18–26 Dec):
+snow in Persona 3's moonlight, a fairy-light string + dotted trim in
+Persona 4, a wreath star with red-and-gold accents in Persona 5, a
+festive ticker line, a countdown / "Merry Christmas" greeting on Today,
+and festive confetti colours. **New Year** (31 Dec–1 Jan): gold twinkle
+stars, a greeting, a ticker line, and fireworks-style confetti bursts.
+Valentine's/Halloween are defined in the registry but not shipped yet.
+Outside a window the app looks exactly as usual; **Settings → Seasonal
+touches** turns it all off (localStorage `take-your-day:seasonal`,
+default on).
+
+Open the app in the first minute after local midnight and each theme
+answers: Persona 4 flickers on **the Midnight Channel** (TV static +
+silhouette, tap to dismiss, gone in seconds), Persona 3 slips into
+**the Dark Hour** (sickly-green tint + moon glow for about a minute,
+tap to dismiss), Persona 5 just notes "The city sleeps. The Phantom
+Thieves don't." (toast + ticker). Once per night, never blocking, and
+static under `prefers-reduced-motion`. Preview any time with
+`?egg=midnight`, `?egg=darkhour` or `?egg=phantom` on the app URL
+(`?season=christmas` / `?season=new-year` previews the seasonal
+touches out of season).
+
 Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
 ## Rules for agents

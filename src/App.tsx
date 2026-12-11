@@ -11,7 +11,7 @@
 // in localStorage; the Hono API (see server/) is an optional sync target,
 // never a requirement. See README.md and ~/workspace/persona-habit-tracker-plan.md.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ADULT_TEMPLATES,
   addPresetValue,
@@ -127,6 +127,23 @@ import {
   themeForId,
   type ThemeId,
 } from './lib/themes'
+import {
+  eggForTheme,
+  eggPreviewFromSearch,
+  isMidnightWindow,
+  loadEggLastShown,
+  loadSeasonalEnabled,
+  PHANTOM_MIDNIGHT_LINE,
+  saveEggShown,
+  saveSeasonalEnabled,
+  seasonalEventForDate,
+  seasonalGreeting,
+  seasonPreviewFromSearch,
+  shouldShowEgg,
+  type EggKind,
+  type SeasonalGreeting,
+} from './lib/seasonal'
+import { EggOverlay, SeasonalDecor } from './components/Seasonal'
 import {
   addDaysISO,
   daysUntil,
@@ -345,6 +362,87 @@ export default function App() {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', themeForId(themeId).chromeColor)
   }, [themeId])
+
+  // Seasonal events + midnight eggs (src/lib/seasonal.ts): flavour only,
+  // derived from the local date, never in the synced state. The toggle
+  // is device-local (default on); outside a window nothing renders and
+  // every theme looks exactly as it does the rest of the year.
+  const [seasonalOn, setSeasonalOn] = useState<boolean>(() => loadSeasonalEnabled())
+  const [now, setNow] = useState<Date>(() => new Date())
+  const seasonPreview = useMemo(
+    () => (typeof window !== 'undefined' ? seasonPreviewFromSearch(window.location.search) : null),
+    [],
+  )
+  const eggPreview = useMemo(
+    () => (typeof window !== 'undefined' ? eggPreviewFromSearch(window.location.search) : null),
+    [],
+  )
+  const seasonalEvent = seasonalOn ? (seasonPreview ?? seasonalEventForDate(now)) : null
+  const greeting = seasonalGreeting(now, seasonalEvent)
+  const [egg, setEgg] = useState<EggKind | null>(null)
+  const eggShownThisSession = useRef<Set<string>>(new Set())
+  const dismissEgg = useCallback(() => setEgg(null), [])
+
+  useEffect(() => {
+    if (seasonalEvent) document.documentElement.dataset.seasonal = seasonalEvent.id
+    else delete document.documentElement.dataset.seasonal
+  }, [seasonalEvent])
+
+  // A gentle 20s clock so an app left open crosses into a seasonal
+  // window / the midnight minute without a reload. Skips hidden ticks.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') setNow(new Date())
+    }
+    const timer = window.setInterval(tick, 20_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [])
+
+  // Midnight eggs: first minute after local midnight, once per night
+  // per egg (persisted + in-session guard). Persona 5's is the quiet
+  // one — a toast plus the ticker line below, no overlay. The
+  // ?egg=midnight|darkhour|phantom preview bypasses the clock and the
+  // once-per-night mark, so it can be tried any time.
+  useEffect(() => {
+    if (!eggPreview) return
+    const timer = window.setTimeout(() => {
+      if (eggPreview === 'phantom') pushToast(PHANTOM_MIDNIGHT_LINE)
+      else setEgg(eggPreview)
+    }, 600)
+    return () => window.clearTimeout(timer)
+    // pushToast is a stable-enough fire-and-forget helper.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eggPreview])
+
+  useEffect(() => {
+    const kind = eggForTheme(themeId)
+    if (!shouldShowEgg(now, loadEggLastShown(kind))) return
+    const key = `${kind}:${now.toDateString()}`
+    if (eggShownThisSession.current.has(key)) return
+    eggShownThisSession.current.add(key)
+    saveEggShown(kind, now)
+    if (kind === 'phantom') pushToast(PHANTOM_MIDNIGHT_LINE)
+    else window.setTimeout(() => setEgg(kind), 0)
+    // pushToast is a stable-enough fire-and-forget helper.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now, themeId])
+
+  const phantomLine =
+    eggPreview === 'phantom' || (themeId === 'persona-5' && isMidnightWindow(now))
+      ? PHANTOM_MIDNIGHT_LINE
+      : null
+
+  function toggleSeasonal() {
+    const next = !seasonalOn
+    setSeasonalOn(next)
+    saveSeasonalEnabled(next)
+    playSound('menuBlip')
+    pushToast(next ? 'Seasonal touches on' : 'Seasonal touches off')
+  }
 
   function chooseTheme(next: ThemeId) {
     setThemeId(next)
@@ -1620,6 +1718,7 @@ export default function App() {
     <div className="phone">
       <NoiseTexture />
       <ClickSpark />
+      {seasonalEvent && <SeasonalDecor event={seasonalEvent} themeId={themeId} />}
       <header className="app-header">
         {themeId === 'persona-3' ? (
           <svg className="moon-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
@@ -1706,6 +1805,8 @@ export default function App() {
           tickerSeason.label,
           themeId === 'persona-4' ? `Forecast: ${weather}` : `Weather: ${weather}`,
           state.lifeStage === 'nine-to-five' ? 'Before work · Work + lunch · After work' : 'Morning · Afternoon · Evening',
+          ...(seasonalEvent ? [seasonalEvent.tickerLine] : []),
+          ...(phantomLine ? [phantomLine] : []),
           'Take your day',
         ]}
       />
@@ -1796,6 +1897,7 @@ export default function App() {
             taskFormPreset={taskFormPreset}
             taskFormKey={taskFormKey}
             reminders={reminderUi}
+            seasonalGreeting={greeting}
           />
         )}
         {displayTab === 'mementos' && (
@@ -1898,6 +2000,8 @@ export default function App() {
           onToggleSound={toggleSound}
           themeId={themeId}
           onTheme={chooseTheme}
+          seasonalOn={seasonalOn}
+          onToggleSeasonal={toggleSeasonal}
           musicState={musicState}
           session={session}
           reminders={reminderUi}
@@ -1945,6 +2049,8 @@ export default function App() {
       )}
 
       <ToastStack toasts={toasts} />
+
+      {egg && <EggOverlay kind={egg} onDismiss={dismissEgg} />}
 
       <nav className="tab-bar" aria-label="Sections">
         {tabs.map((t) => (
@@ -2618,6 +2724,8 @@ function SettingsSection(props: {
   onToggleSound: () => void
   themeId: ThemeId
   onTheme: (theme: ThemeId) => void
+  seasonalOn: boolean
+  onToggleSeasonal: () => void
   musicState: MusicSnapshot
   session: AuthUser | null
   reminders: ReminderUi
@@ -2638,7 +2746,7 @@ function SettingsSection(props: {
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, themeId, onTheme, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, themeId, onTheme, seasonalOn, onToggleSeasonal, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
@@ -2759,6 +2867,20 @@ function SettingsSection(props: {
             {PLANNED_THEMES.map((t) => `${t.label} — ${t.blurb}`).join(' · ')}
           </p>
         )}
+
+        <h3>Seasonal touches</h3>
+        <p className="hint">
+          Calendar flavour over your theme — Christmas snow, fairy lights and wreath stars, New Year
+          sparkle, festive confetti and greetings. Date-driven on this device only; outside those
+          windows the app looks exactly as usual. (Midnight has its own surprises — try
+          ?egg=midnight or ?egg=darkhour on the app URL to preview them.)
+        </p>
+        <TogglePicker
+          label="✦ Seasonal touches"
+          sub={seasonalOn ? 'Festive touches appear in season' : 'Off — no seasonal flavour, ever'}
+          checked={seasonalOn}
+          onChange={onToggleSeasonal}
+        />
 
         <h3>Version</h3>
         <p>
@@ -2888,8 +3010,9 @@ function TodayTab(props: {
   taskFormPreset?: { slot?: Slot; confidantId?: string } | null
   taskFormKey: number
   reminders: ReminderUi
+  seasonalGreeting?: SeasonalGreeting | null
 }) {
-  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey, reminders } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey, reminders, seasonalGreeting: greeting } = props
   const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
   const openTasks = state.tasks.filter((t) => !t.done && !t.autoJobShift)
   const season = seasonForDate(todayISO())
@@ -2922,6 +3045,12 @@ function TodayTab(props: {
           </span>
         ))}
       </div>
+      {greeting && (
+        <div className="seasonal-greeting">
+          <strong>✦ {greeting.title}</strong>
+          <p>{greeting.sub}</p>
+        </div>
+      )}
       {framing && (
         <p className="life-stage-banner">
           <strong>{workToday && state.lifeStage !== 'shift-work' && state.lifeStage !== 'freelance' ? '◆' : '✦'}</strong>{' '}

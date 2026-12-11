@@ -2806,3 +2806,235 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 [data-theme="persona-4"] .picker-toggle:focus-visible,
 [data-theme="persona-4"] .picker-step-btn:focus-visible,
 [data-theme="persona-4"] .picker-step-row:focus-visible { outline: 3px solid #141414; outline-offset: 2px; }
+
+/* ------------------------------------------------------------------ */
+/* Seasonal events + midnight eggs (src/lib/seasonal.ts).              */
+/* Additive only: every rule is scoped under [data-seasonal] (set by   */
+/* the App inside a window, removed outside it / when toggled off) or  */
+/* to the egg overlays, so all three themes look exactly as before     */
+/* the rest of the year. CSS animations only; paused while hidden;     */
+/* static under prefers-reduced-motion.                                */
+/* ------------------------------------------------------------------ */
+
+.seasonal-decor {
+  position: fixed;
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 430px;
+  height: 100dvh;
+  pointer-events: none;
+  z-index: 40;
+  overflow: hidden;
+}
+[data-app-hidden="true"] .seasonal-decor *,
+[data-app-hidden="true"] .egg-static { animation-play-state: paused; }
+
+/* Persona 3 Christmas: snow drifting through the moonlight. */
+.snowflake {
+  position: absolute;
+  top: -12px;
+  border-radius: 50%;
+  background: #ffffff;
+  opacity: 0.85;
+  box-shadow: 0 0 6px rgba(224, 242, 254, 0.9);
+  animation: snowfall linear infinite;
+}
+@keyframes snowfall {
+  0% { transform: translate3d(0, -12px, 0); }
+  50% { transform: translate3d(var(--drift, 10px), 52dvh, 0); }
+  100% { transform: translate3d(0, 104dvh, 0); }
+}
+
+/* Persona 4 Christmas: fairy-light string over the TV frame. */
+.seasonal-decor--fairy { height: 44px; overflow: visible; }
+.fairy-wire { position: absolute; inset: 0 0 auto 0; width: 100%; height: 26px; }
+.fairy-bulb {
+  position: absolute;
+  width: 9px;
+  height: 13px;
+  margin-left: -4px;
+  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
+  animation: fairy-twinkle 1.9s ease-in-out infinite alternate;
+}
+@keyframes fairy-twinkle {
+  from { opacity: 0.45; filter: brightness(0.8); }
+  to { opacity: 1; filter: brightness(1.25); }
+}
+/* Fairy trim dotted along the forecast crawl + season banner. */
+[data-seasonal="christmas"][data-theme="persona-4"] .persona-marquee {
+  box-shadow: inset 0 -4px 0 rgba(20, 20, 20, 0.9), 0 5px 0 -2px #c8102e;
+}
+[data-seasonal="christmas"][data-theme="persona-4"] .season-banner {
+  border-top: 4px dotted #c8102e;
+}
+
+/* Persona 5 Christmas: wreath star + red-and-gold accents. */
+.seasonal-decor--wreath { height: auto; overflow: visible; }
+.seasonal-decor--wreath svg {
+  position: absolute;
+  top: 74px;
+  right: 10px;
+  width: 54px;
+  height: 54px;
+  filter: drop-shadow(3px 3px 0 rgba(0, 0, 0, 0.55));
+  animation: wreath-sway 5s ease-in-out infinite alternate;
+  transform-origin: 50% 0;
+}
+@keyframes wreath-sway {
+  from { transform: rotate(-2.5deg); }
+  to { transform: rotate(2.5deg); }
+}
+[data-seasonal="christmas"][data-theme="persona-5"] .persona-marquee b { color: #f4c542; }
+[data-seasonal="christmas"][data-theme="persona-5"] .season-banner {
+  border: 2px solid #f4c542;
+  box-shadow: 4px 4px 0 #c8102e;
+}
+[data-seasonal="christmas"][data-theme="persona-3"] .season-banner {
+  border: 1px solid rgba(224, 242, 254, 0.65);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+}
+
+/* New Year: gold twinkle stars (tinted per theme). */
+.seasonal-star {
+  position: absolute;
+  color: #f4c542;
+  text-shadow: 0 0 9px rgba(244, 197, 66, 0.9);
+  animation: seasonal-twinkle 2.4s ease-in-out infinite alternate;
+}
+[data-theme="persona-4"] .seasonal-star { color: #141414; text-shadow: 0 0 9px rgba(255, 255, 255, 0.95); }
+@keyframes seasonal-twinkle {
+  from { opacity: 0.25; transform: scale(0.8) rotate(-8deg); }
+  to { opacity: 1; transform: scale(1.15) rotate(8deg); }
+}
+[data-seasonal="new-year"] .season-banner { border: 2px solid #f4c542; }
+
+/* Seasonal greeting on Today. */
+.seasonal-greeting {
+  margin: 0.6rem 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 14px;
+  background: rgba(244, 197, 66, 0.14);
+  border: 1.5px dashed #f4c542;
+}
+.seasonal-greeting strong { font-size: 1.05rem; letter-spacing: 0.01em; }
+.seasonal-greeting p { margin: 0.15rem 0 0; opacity: 0.88; }
+[data-theme="persona-4"] .seasonal-greeting {
+  background: #ffffff;
+  border: 2px dashed #141414;
+  color: #141414;
+  box-shadow: 4px 4px 0 rgba(20, 20, 20, 0.9);
+}
+[data-theme="persona-3"] .seasonal-greeting {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(224, 242, 254, 0.7);
+}
+
+/* Midnight eggs. Full-screen, tap to dismiss, never trap focus. */
+.egg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  width: 100%;
+  border: 0;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+  -webkit-tap-highlight-color: transparent;
+}
+.egg-hint { font-size: 0.8rem; opacity: 0.75; letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* Persona 4: the Midnight Channel — static, silhouette, channel text. */
+.egg-midnight { background: #0a0a0e; color: #ffd60a; animation: egg-channel-in 420ms steps(6) both; }
+.egg-static {
+  position: absolute;
+  inset: 0;
+  opacity: 0.5;
+  background:
+    repeating-linear-gradient(0deg, rgba(255,255,255,0.16) 0 2px, transparent 2px 4px),
+    repeating-conic-gradient(rgba(255,255,255,0.22) 0% 0.6%, rgba(0,0,0,0.25) 0.6% 1.2%) 0 0 / 130px 130px;
+  animation: egg-static-shift 0.45s steps(4) infinite;
+}
+@keyframes egg-static-shift {
+  0% { background-position: 0 0, 0 0; }
+  25% { background-position: 0 3px, 42px 18px; }
+  50% { background-position: 0 -2px, -30px 55px; }
+  75% { background-position: 0 5px, 18px -40px; }
+  100% { background-position: 0 0, 0 0; }
+}
+@keyframes egg-channel-in {
+  0% { opacity: 0; filter: brightness(2.4); }
+  40% { opacity: 1; filter: brightness(0.6); }
+  70% { filter: brightness(1.5); }
+  100% { opacity: 1; filter: brightness(1); }
+}
+.egg-silhouette {
+  position: relative;
+  width: min(46vw, 190px);
+  filter: blur(2.5px) drop-shadow(0 0 26px rgba(255, 214, 10, 0.35));
+  animation: egg-silhouette-breathe 3.2s ease-in-out infinite alternate;
+}
+@keyframes egg-silhouette-breathe {
+  from { transform: scale(1); opacity: 0.88; }
+  to { transform: scale(1.035); opacity: 1; }
+}
+.egg-midnight-text {
+  position: relative;
+  font-size: clamp(1.5rem, 7vw, 2.2rem);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-shadow: 3px 3px 0 #141414, 0 0 22px rgba(255, 214, 10, 0.55);
+}
+.egg-midnight .egg-hint { position: relative; color: #ffffff; }
+
+/* Persona 3: the Dark Hour — sickly green tint + moon glow. The tint
+   is translucent so the app stays visible (and usable once tapped). */
+.egg-darkhour {
+  background: radial-gradient(120% 90% at 50% 0%, rgba(163, 230, 53, 0.34), rgba(22, 60, 28, 0.62) 62%, rgba(6, 26, 12, 0.78));
+  color: #ecfccb;
+  animation: egg-darkhour-in 900ms ease-out both;
+}
+@keyframes egg-darkhour-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.egg-moon {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #fefce8, #d9f99d 55%, #84cc16);
+  box-shadow: 0 0 44px 14px rgba(190, 242, 100, 0.55), 0 0 120px 46px rgba(101, 163, 13, 0.35);
+  animation: egg-moon-glow 3.6s ease-in-out infinite alternate;
+}
+@keyframes egg-moon-glow {
+  from { box-shadow: 0 0 36px 10px rgba(190, 242, 100, 0.45), 0 0 100px 38px rgba(101, 163, 13, 0.3); }
+  to { box-shadow: 0 0 54px 18px rgba(190, 242, 100, 0.65), 0 0 140px 56px rgba(101, 163, 13, 0.42); }
+}
+.egg-darkhour-text {
+  font-size: clamp(1.35rem, 6vw, 1.9rem);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
+}
+.egg-darkhour .egg-hint { color: #d9f99d; }
+
+/* Reduced motion: static versions — snow rests, lights hold, the
+   channel shows a still frame, the moon simply glows. */
+@media (prefers-reduced-motion: reduce) {
+  .snowflake,
+  .fairy-bulb,
+  .seasonal-star,
+  .seasonal-decor--wreath svg,
+  .egg-static,
+  .egg-silhouette,
+  .egg-moon,
+  .egg-midnight,
+  .egg-darkhour { animation: none; }
+  .snowflake { top: 6%; opacity: 0.5; }
+}
