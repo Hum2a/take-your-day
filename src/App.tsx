@@ -106,7 +106,18 @@ import {
   type AuthUser,
   type SyncStatus,
 } from './lib/store'
-import { loadSoundEnabled, playSound, saveSoundEnabled, sound } from './lib/sound'
+import {
+  loadSoundEnabled,
+  loadSoundPackChoice,
+  playSound,
+  resolveSoundPack,
+  saveSoundEnabled,
+  sound,
+  SOUND_PACK_OPTIONS,
+  type SoundPackChoice,
+  type SoundPackId,
+} from './lib/sound'
+import { shareCallingCard } from './lib/calling-card'
 import { moodForTab, music, type MusicSnapshot, type MusicSource } from './lib/music'
 import {
   REMINDER_OPTIONS,
@@ -366,6 +377,8 @@ export default function App() {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', themeForId(themeId).chromeColor)
+    // The Auto sound pack follows the theme.
+    sound.setThemeId(themeId)
   }, [themeId])
 
   // Seasonal events + midnight eggs (src/lib/seasonal.ts): flavour only,
@@ -453,6 +466,9 @@ export default function App() {
   function chooseTheme(next: ThemeId) {
     setThemeId(next)
     saveThemeId(next)
+    // Sync the engine first so even this blip speaks in the new
+    // theme's pack (when the pack choice is Auto).
+    sound.setThemeId(next)
     playSound('menuBlip')
     pushToast(`${themeForId(next).label} on`)
   }
@@ -657,6 +673,31 @@ export default function App() {
     saveSoundEnabled(next)
     void music.setSoundEnabled(next)
     if (next) playSound('menuBlip')
+  }
+
+  // Sound packs (src/lib/sound.ts): the same eight motifs voiced per
+  // theme. Auto follows the theme; a fixed pack stays put. Persisted
+  // in its own localStorage key, outside the synced state.
+  const [soundPackChoice, setSoundPackChoice] = useState<SoundPackChoice>(() => loadSoundPackChoice())
+
+  function chooseSoundPack(next: SoundPackChoice) {
+    setSoundPackChoice(next)
+    sound.setPackChoice(next)
+    // Answer in the newly chosen voice.
+    playSound('complete')
+    const label = SOUND_PACK_OPTIONS.find((o) => o.value === next)?.label ?? next
+    pushToast(`Sound pack: ${label}`)
+  }
+
+  function previewSoundPack(pack: SoundPackId) {
+    if (!soundOn) {
+      pushToast('Sound is muted — turn it on to hear the packs')
+      return
+    }
+    // A little three-note tour of the pack's voice.
+    playSound('menuBlip', 0, pack)
+    playSound('complete', 0.16, pack)
+    playSound('rankUp', 0.48, pack)
   }
   const [rankUps, setRankUps] = useState<{ key: StatKey; rank: number }[]>([])
   const [confidantRankUp, setConfidantRankUp] = useState<Confidant | null>(null)
@@ -1639,6 +1680,30 @@ export default function App() {
     })
   }
 
+  // Calling Card image export (src/lib/calling-card.ts): rendered on a
+  // canvas in the active theme, handed to the OS share sheet or saved
+  // as a PNG. Generated on-device; nothing is uploaded.
+  async function shareTarget(target: Target) {
+    const steps = state.targetSteps.filter((s) => s.targetId === target.id)
+    const result = await shareCallingCard(
+      {
+        title: target.title,
+        status: target.status,
+        date: target.date,
+        clearedDate: target.clearedDate,
+        createdAt: target.createdAt,
+        rewardStatLabel: statLabel(target.rewardStat),
+        stepsDone: steps.filter((s) => s.done).length,
+        stepsTotal: steps.length,
+      },
+      themeId,
+    )
+    if (result === 'shared') pushToast('Calling Card shared')
+    else if (result === 'downloaded') pushToast('Calling Card image saved')
+    else if (result === 'failed') pushToast('That card could not be made into an image here')
+    // 'cancelled' is the user closing the share sheet — no toast.
+  }
+
   function deleteLocation(id: string, name: string) {
     askDelete('Delete this spot?', `“${name}” will be gone. Tasks tagged with it stay, untagged.`, () => {
       setState((s) => deleteLocationFromState(s, id))
@@ -1970,6 +2035,7 @@ export default function App() {
             onAddLocation={addLocation}
             onDeleteTask={(t) => deleteTask(t.id, t.title)}
             onDeleteTarget={(t) => deleteTarget(t.id, t.title)}
+            onShareTarget={(t) => void shareTarget(t)}
             onDeleteLocation={(l) => deleteLocation(l.id, l.name)}
             onSlotTask={slotTask}
             onAddTemplate={addTemplate}
@@ -2058,6 +2124,9 @@ export default function App() {
           onToggleWorkday={toggleWorkday}
           soundOn={soundOn}
           onToggleSound={toggleSound}
+          soundPackChoice={soundPackChoice}
+          onSoundPack={chooseSoundPack}
+          onPreviewSoundPack={previewSoundPack}
           themeId={themeId}
           onTheme={chooseTheme}
           seasonalOn={seasonalOn}
@@ -2274,7 +2343,12 @@ export default function App() {
               You earned +{TARGET_CLEAR_XP} {statLabel(clearedTarget.rewardStat)} XP, and the Calling Card is
               stamped. Take your heart — and your day.
             </p>
-            <button className="btn-primary" onClick={() => setClearedTarget(null)}>Take it!</button>
+            <div className="settings-row">
+              <button className="btn-primary" onClick={() => setClearedTarget(null)}>Take it!</button>
+              <button className="btn-ghost" onClick={() => void shareTarget(clearedTarget)}>
+                Share card
+              </button>
+            </div>
           </CallingCard>
         </div>
       )}
@@ -2783,6 +2857,9 @@ function SettingsSection(props: {
   onToggleWorkday: (day: number) => void
   soundOn: boolean
   onToggleSound: () => void
+  soundPackChoice: SoundPackChoice
+  onSoundPack: (choice: SoundPackChoice) => void
+  onPreviewSoundPack: (pack: SoundPackId) => void
   themeId: ThemeId
   onTheme: (theme: ThemeId) => void
   seasonalOn: boolean
@@ -2807,7 +2884,7 @@ function SettingsSection(props: {
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, themeId, onTheme, seasonalOn, onToggleSeasonal, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, soundPackChoice, onSoundPack, onPreviewSoundPack, themeId, onTheme, seasonalOn, onToggleSeasonal, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
@@ -2895,13 +2972,45 @@ function SettingsSection(props: {
         />
 
         <h3>Sound</h3>
-        <p className="hint">Original synthesized sounds — no game audio, no files.</p>
+        <p className="hint">
+          Original synthesized sounds — no game audio, no files. The same eight sounds, voiced per
+          theme: Persona 5 punchy, Persona 3 soft and moonlit, Persona 4 bright and poppy.
+        </p>
         <TogglePicker
           label="♪ Sound"
           sub={soundOn ? 'Original synthesized sounds are on' : 'Muted — tap to turn them back on'}
           checked={soundOn}
           onChange={onToggleSound}
         />
+        <ChipPicker
+          label="Sound pack"
+          layout="cards"
+          value={soundPackChoice}
+          onChange={onSoundPack}
+          options={SOUND_PACK_OPTIONS.map((o) => ({
+            value: o.value,
+            label: o.label,
+            sub:
+              o.value === 'auto'
+                ? `${o.sub} (now: ${themeForId(resolveSoundPack('auto', themeId)).label})`
+                : o.sub,
+            icon: o.icon,
+          }))}
+        />
+        <div className="settings-row" role="group" aria-label="Preview sound packs">
+          {SOUND_PACK_OPTIONS.filter((o) => o.value !== 'auto').map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className="btn-ghost btn-small"
+              onClick={() => onPreviewSoundPack(o.value as SoundPackId)}
+              aria-label={`Preview the ${o.label} sound pack`}
+            >
+              {o.icon} Hear {o.label}
+            </button>
+          ))}
+        </div>
+        {!soundOn && <p className="hint">Sound is muted — previews stay silent until you turn it on.</p>}
 
         <MusicSettings musicState={musicState} soundOn={soundOn} />
 
@@ -3664,6 +3773,7 @@ function MementosTab(props: {
   onAddLocation: (i: { name: string; icon: string; blurb: string }) => void
   onDeleteTask: (t: Task) => void
   onDeleteTarget: (t: Target) => void
+  onShareTarget: (t: Target) => void
   onDeleteLocation: (l: Location) => void
   onSlotTask: (t: Task) => void
   onAddTemplate: (t: AdultTemplate) => void
@@ -3671,7 +3781,7 @@ function MementosTab(props: {
   taskFormKey: number
   reminders: ReminderUi
 }) {
-  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey, reminders } = props
+  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onShareTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey, reminders } = props
   const [spotFilter, setSpotFilter] = useState<string | null>(null)
   const [newSpotName, setNewSpotName] = useState('')
   const [newSpotIcon, setNewSpotIcon] = useState('📍')
@@ -3849,6 +3959,16 @@ function MementosTab(props: {
                 <span className={s.done ? 'step-done' : ''}>{s.title}</span>
               </button>
             ))}
+            <div className="target-actions">
+              <button
+                type="button"
+                className="btn-ghost btn-small"
+                onClick={() => onShareTarget(target)}
+                aria-label={`Share the Calling Card for ${target.title} as an image`}
+              >
+                Share card
+              </button>
+            </div>
           </div>
         )
       })}

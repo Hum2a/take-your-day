@@ -44,6 +44,8 @@ Use these words. Do not rename them in UI copy or in types.
 | Full-time job | Mon–Fri, Afternoon slot by default (both editable); workday shifts auto-created over a rolling 4-week window, with per-date annual-leave / half-day exceptions. |
 | New Game+ | An explicit new season. Not a wipe. |
 | Music | Settings → Music. Off by default, never autoplays. Built-in groove is an original WebAudio loop (per-tab moods); your own music is a user-picked file in IndexedDB on that device only, never uploaded or synced. Master sound toggle mutes it too. |
+| Sound packs | Settings → Sound. The eight original synthesized sounds voiced per theme (Persona 5 punchy/original, Persona 3 soft with echo, Persona 4 bright pops). Auto (default) follows the theme; preview taps per pack. Device-local, master toggle mutes previews too. |
+| Calling Card export | Share card on a target renders a 1080×1350 PNG in the active theme on-device (original drawn marks, no game art) and opens the OS share sheet, or downloads where file sharing is unsupported. Nothing is uploaded. |
 
 ## Numbers the code and README agree on
 
