@@ -38,6 +38,24 @@ the Velvet Room stays the dreamiest. The app icon/favicon/OG stay the
 Phantom Thieves logo in every theme; the in-app header mark swaps to an
 original crescent in Persona 3 and an original TV screen in Persona 4.
 
+## Seasonal events + midnight eggs
+
+`src/lib/seasonal.ts` maps the local date to seasonal events (Christmas
+18–26 Dec, New Year 31 Dec–1 Jan shipped; Valentine's/Halloween defined
+with `shipped: false` as shape only) and owns the midnight-egg rules.
+Flavour only — never in the synced AppState, no gameplay changes, and
+outside a window every theme must look exactly as before (all seasonal
+CSS is scoped under `[data-seasonal="…"]`, set/removed by the App).
+Decor + egg overlays live in `src/components/Seasonal.tsx` (CSS
+animations only, paused while hidden, static under
+`prefers-reduced-motion`); confetti palette/fireworks variant switches
+in `src/components/effects.tsx`. The Settings toggle persists in
+localStorage `take-your-day:seasonal` (default on); egg once-per-night
+marks are `take-your-day:egg-<kind>`. Eggs fire only in the first
+minute after local midnight, are tap-dismissible, and preview via
+`?egg=midnight|darkhour|phantom` (seasonal via
+`?season=christmas|new-year`) without marking the night as shown.
+
 ## Version
 
 The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · <active theme> theme". Do not touch the Worker's `/api/health` version string — that is infra.
