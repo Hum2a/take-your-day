@@ -321,6 +321,22 @@ export interface DayLog {
   weather?: Weather
 }
 
+/** A dated celebration moment that cannot be reconstructed from the
+ *  rest of AppState later (a Confidant rank-up, a fusion, an egg…).
+ *  Recorded from the weekly-review batch onward; older saves simply
+ *  have none, and review/trophy backfill derives what it can. */
+export type MomentKind =
+  | 'all-out-attack'
+  | 'fusion'
+  | 'confidant-rank-up'
+  | 'calling-card-sent'
+  | 'midnight-egg'
+
+export interface Moment {
+  date: string // ISO date it happened
+  kind: MomentKind
+}
+
 export interface AppState {
   tasks: Task[]
   confidants: Confidant[]
@@ -360,6 +376,12 @@ export interface AppState {
   lifeStage?: LifeStage
   /** ISO weekdays (Monday=1 … Sunday=7) treated as work/class days. */
   workdays?: number[]
+  /** Earned trophies: trophy id -> ISO date earned. Absent on saves
+   *  from before trophies existed — that absence is the signal to
+   *  backfill silently from existing progress on first load. */
+  trophies?: Record<string, string>
+  /** Dated celebration moments (see Moment). Optional on old saves. */
+  moments?: Moment[]
 }
 
 export function emptyState(): AppState {
@@ -388,6 +410,8 @@ export function emptyState(): AppState {
     seasonsCompleted: 0,
     lastSeasonStart: todayISO(),
     workdays: [...DEFAULT_WORKDAYS],
+    trophies: {},
+    moments: [],
   }
 }
 

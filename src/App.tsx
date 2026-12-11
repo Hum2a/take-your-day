@@ -144,6 +144,8 @@ import {
   type SeasonalGreeting,
 } from './lib/seasonal'
 import { EggOverlay, SeasonalDecor } from './components/Seasonal'
+import { TrophiesCabinet, WeeklyReviewCard } from './components/Review'
+import { earnedTrophies, TROPHIES, withMoment } from './lib/review'
 import {
   addDaysISO,
   daysUntil,
@@ -347,6 +349,9 @@ export default function App() {
       lastSeasonStart: loaded.lastSeasonStart ?? loaded.createdAt.slice(0, 10),
       lifeStage: loaded.lifeStage,
       workdays: normalizeWorkdays(loaded.workdays),
+      // Absent trophies stays absent: silent backfill on first load.
+      trophies: loaded.trophies,
+      moments: loaded.moments ?? [],
     }, today)
   })
   const [tab, setTab] = useState<Tab>('today')
@@ -425,6 +430,7 @@ export default function App() {
     if (eggShownThisSession.current.has(key)) return
     eggShownThisSession.current.add(key)
     saveEggShown(kind, now)
+    setState((s) => ({ ...s, moments: withMoment(s, 'midnight-egg', todayISO(now)) }))
     if (kind === 'phantom') pushToast(PHANTOM_MIDNIGHT_LINE)
     else window.setTimeout(() => setEgg(kind), 0)
     // pushToast is a stable-enough fire-and-forget helper.
@@ -581,6 +587,45 @@ export default function App() {
     const timers = toastTimers.current
     return () => timers.forEach((t) => window.clearTimeout(t))
   }, [])
+
+  // Trophies: derived from state on every change. A save that predates
+  // trophies (trophies === undefined) backfills silently from existing
+  // progress; after that, each newly earned trophy celebrates once —
+  // toast, star confetti, fanfare — and is recorded in synced state.
+  const [trophyBurst, setTrophyBurst] = useState(0)
+  useEffect(() => {
+    // Deferred a tick so the celebration lands after the action's own
+    // feedback (XP toast, rank-up overlay) rather than inside it.
+    const timer = window.setTimeout(() => {
+    const eggDates = (['midnight', 'darkhour', 'phantom'] as EggKind[])
+      .map((kind) => loadEggLastShown(kind))
+      .filter((d): d is string => !!d)
+      .sort()
+    const earned = earnedTrophies(state, todayISO(), {
+      eggWitnessedDate: eggDates[0] ?? null,
+    })
+    if (state.trophies === undefined) {
+      setState((s) => (s.trophies === undefined ? { ...s, trophies: earned } : s))
+      return
+    }
+    const fresh = Object.entries(earned).filter(([id]) => !state.trophies?.[id])
+    if (fresh.length === 0) return
+    setState((s) => ({
+      ...s,
+      trophies: { ...(s.trophies ?? {}), ...Object.fromEntries(fresh) },
+    }))
+    for (const [id] of fresh.slice(0, 3)) {
+      const trophy = TROPHIES.find((t) => t.id === id)
+      if (trophy) pushToast(`♛ Trophy earned: ${trophy.name} — ${trophy.condition}`, { durationMs: 5200 })
+    }
+    if (fresh.length > 3) pushToast(`♛ +${fresh.length - 3} more trophies in Stats`)
+    setTrophyBurst((n) => n + 1)
+    playSound('rankUp', 0.35)
+    }, 450)
+    return () => window.clearTimeout(timer)
+    // pushToast is a stable-enough fire-and-forget helper.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state])
 
   useEffect(() => {
     if (!lastAddedTaskId) return
@@ -934,8 +979,13 @@ export default function App() {
       aoa = { gains: xpDiff(finalXp, state.xp), yen: yenToday, tasks: tasksDone }
     }
 
-    setState((s) => ({
+    setState((s) => {
+      let moments = s.moments ?? []
+      if (rankedConfidant) moments = withMoment({ ...s, moments }, 'confidant-rank-up', today)
+      if (aoa) moments = withMoment({ ...s, moments }, 'all-out-attack', today)
+      return {
       ...s,
+      moments,
       tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, done: true, doneDate: today } : t)),
       xp: finalXp,
       confidants: nextConfidants,
@@ -943,7 +993,8 @@ export default function App() {
       mementosFloors: finalFloors,
       floorPaid: finalFloorPaid,
       ...creditPay(s, payEarned, payCurrency),
-    }))
+      }
+    })
     if (ups.length > 0) setRankUps(ups)
     if (rankedConfidant) {
       setConfidantRankUp(rankedConfidant)
@@ -1205,7 +1256,12 @@ export default function App() {
       createdAt: new Date().toISOString(),
     }
     const steps: TargetStep[] = input.steps.map((title) => ({ id: uid(), targetId: target.id, title, done: false }))
-    setState((s) => ({ ...s, targets: [...s.targets, target], targetSteps: [...s.targetSteps, ...steps] }))
+    setState((s) => ({
+      ...s,
+      targets: [...s.targets, target],
+      targetSteps: [...s.targetSteps, ...steps],
+      moments: withMoment(s, 'calling-card-sent', today),
+    }))
     pushToast('Calling Card sent — Palace awaits')
   }
 
@@ -1898,6 +1954,7 @@ export default function App() {
             taskFormKey={taskFormKey}
             reminders={reminderUi}
             seasonalGreeting={greeting}
+            onGoToStats={() => requestTab('stats')}
           />
         )}
         {displayTab === 'mementos' && (
@@ -1959,7 +2016,10 @@ export default function App() {
             state={state}
             onFuse={(i) => {
               addTask(i)
-              if (i.fusedFrom && i.fusedFrom.length > 0) playSound('fusion')
+              if (i.fusedFrom && i.fusedFrom.length > 0) {
+                playSound('fusion')
+                setState((s) => ({ ...s, moments: withMoment(s, 'fusion', today) }))
+              }
             }}
             onSummon={summonRoutine}
           />
@@ -2049,6 +2109,7 @@ export default function App() {
       )}
 
       <ToastStack toasts={toasts} />
+      {trophyBurst > 0 && <CelebrationConfetti key={trophyBurst} />}
 
       {egg && <EggOverlay kind={egg} onDismiss={dismissEgg} />}
 
@@ -2961,6 +3022,54 @@ function WeatherPicker(props: { weather: Weather; onPick: (w: Weather) => void }
   )
 }
 
+/* ---------------- Sunday review prompt ---------------- */
+
+/** Gentle Sunday nudge towards the weekly broadcast in Stats.
+ *  Dismissal is remembered per Sunday in localStorage (device UI
+ *  state, not synced) — it never nags twice in a day. */
+function SundayReviewPrompt({ onGoToStats }: { onGoToStats: () => void }) {
+  const today = todayISO()
+  const isSunday = new Date(`${today}T12:00:00`).getDay() === 0
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem('take-your-day:sunday-review') === today
+    } catch {
+      return false
+    }
+  })
+  if (!isSunday || dismissed) return null
+  const dismiss = () => {
+    setDismissed(true)
+    try {
+      localStorage.setItem('take-your-day:sunday-review', today)
+    } catch {
+      // Private mode: it just shows again next Sunday.
+    }
+  }
+  return (
+    <div className="sunday-prompt">
+      <p>
+        <strong>▶ Sunday broadcast:</strong> your week on Take Your Day is
+        ready in Stats — requests, XP, bonds and best day.
+      </p>
+      <div className="sunday-prompt-actions">
+        <button
+          className="btn-primary"
+          onClick={() => {
+            dismiss()
+            onGoToStats()
+          }}
+        >
+          Watch the review
+        </button>
+        <button className="btn-ghost" onClick={dismiss}>
+          Not today
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /* ---------------- Today ---------------- */
 
 function TodayTab(props: {
@@ -3011,8 +3120,9 @@ function TodayTab(props: {
   taskFormKey: number
   reminders: ReminderUi
   seasonalGreeting?: SeasonalGreeting | null
+  onGoToStats: () => void
 }) {
-  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey, reminders, seasonalGreeting: greeting } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey, reminders, seasonalGreeting: greeting, onGoToStats } = props
   const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
   const openTasks = state.tasks.filter((t) => !t.done && !t.autoJobShift)
   const season = seasonForDate(todayISO())
@@ -3051,6 +3161,7 @@ function TodayTab(props: {
           <p>{greeting.sub}</p>
         </div>
       )}
+      <SundayReviewPrompt onGoToStats={onGoToStats} />
       {framing && (
         <p className="life-stage-banner">
           <strong>{workToday && state.lifeStage !== 'shift-work' && state.lifeStage !== 'freelance' ? '◆' : '✦'}</strong>{' '}
@@ -4126,6 +4237,11 @@ function StatsTab(props: {
             : <><NumberTicker value={selectedDay.xp} suffix=" XP" />{` · ${selectedDay.tasks} task${selectedDay.tasks === 1 ? '' : 's'} finished`}</>}
         </p>
       )}
+
+      <h3>Weekly review</h3>
+      <WeeklyReviewCard state={state} />
+      <h3>Trophies</h3>
+      <TrophiesCabinet state={state} />
 
       <h3>Downtime</h3>
       <p className="hint">

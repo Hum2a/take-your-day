@@ -8,6 +8,7 @@
 // Nothing here throws when offline — a failed sync is a status, not an error.
 
 import { isLifeStage, normalizePresets, normalizeWorkdays } from './logic'
+import { normalizeMoments, normalizeTrophies } from './review'
 import {
   normalizeNotificationSettings,
   normalizeReminderItems,
@@ -54,6 +55,10 @@ export function normalizeState(state: AppState): AppState {
     workdays: normalizeWorkdays(state.workdays),
     presets: normalizePresets(state.presets),
     balances,
+    // Absent trophies = pre-trophies save; keep it absent (not {}) so
+    // the App knows to backfill silently instead of celebrating.
+    trophies: normalizeTrophies(state.trophies),
+    moments: normalizeMoments(state.moments),
   }
 }
 
@@ -167,6 +172,8 @@ export function hasUserData(state: AppState): boolean {
     (state.events?.length ?? 0) > 0 ||
     (state.yen ?? 0) > 0 ||
     (state.seasonsCompleted ?? 0) > 0 ||
+    Object.keys(state.trophies ?? {}).length > 0 ||
+    (state.moments?.length ?? 0) > 0 ||
     Object.keys(state.days).length > 0 ||
     customLocation ||
     xpAny ||
