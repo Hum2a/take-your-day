@@ -14,7 +14,7 @@ Tabs in the app: **Today**, **Mementos**, **Stats**, **Confidants**, **Calendar*
 
 A day has three slots: **Morning**, **Afternoon**, **Evening**. You add a task, put it in a slot (or leave it on the Mementos board), complete it, and stat XP moves. Missed days stay empty. There is no punishment.
 
-Data lives in `localStorage` (`take-your-day:v1`) and works offline. A JSON export button sits in the footer on every tab. A production build with `VITE_API_URL` unset calls same-origin `/api`. A non-empty `VITE_API_URL` uses that origin. Vite dev with the variable unset stays local. Signed out, the copy says it is local only and is not uploaded. Signed in, `GET /api/health` ok means that account's `AppState` is also stored on the server, keyed by Better Auth `user.id` (text, not uuid).
+Data lives in `localStorage` (`take-your-day:v1`) and works offline. A JSON export button sits in the footer on every tab. A production build with `VITE_API_URL` unset calls same-origin `/api`. A non-empty `VITE_API_URL` uses that origin. Vite dev with the variable unset stays local. Signed out, the copy says it is local only and is not uploaded. Signed in, after any local/remote reconciliation, a successful API save stores that account's `AppState` on the server, keyed by Better Auth `user.id` (text, not uuid). A failed save stays on this device until a retry succeeds.
 
 ## Domain vocabulary
 

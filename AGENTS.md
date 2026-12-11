@@ -47,7 +47,7 @@ Live app and API: https://take-your-day.humza.website (same-origin `/api`). work
 
 1. Confirm `DATABASE_URL`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` exist. Google is optional and must be both secrets or neither.
 2. Actions → **Deploy** → **Run workflow** on the branch to ship. `attach_domain` defaults to true. From the CLI: `gh workflow run deploy.yml --ref <branch>`. To skip the domain: `gh workflow run deploy.yml --ref <branch> -f attach_domain=false`.
-3. The workflow builds the frontend with `VITE_API_URL` empty, deploys the Worker (`wrangler-action@v3`, config `wrangler.worker.toml`, assets in `dist/`), then pushes `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` with `wrangler secret put` on stdin. Google secrets are set only when both are present.
+3. The workflow builds the frontend with `VITE_API_URL` empty, checks the required secrets, then pushes `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` with `wrangler secret put` on stdin, then deploys the Worker (`wrangler-action@v3`, config `wrangler.worker.toml`, assets in `dist/`). Google secrets are set only when both are present. If neither is set, the job deletes any previous Google bindings. A missing required secret stops the job before that deploy.
 4. The attach step looks up zone `humza.website` and PUTs the hostname onto `take-your-day-api`. Failure is a `::warning::` with the API error body. The job still smoke-checks workers.dev.
 5. Smoke checks (`scripts/smoke-worker.mjs`) require `/api/health` to report `ok: true` and `database: "neon"`, HTML from `/` and `/mementos`, 200 from `/manifest.webmanifest` and `/sw.js`, and unauthenticated `GET` and `PUT /api/state` to return 401. The script does not write state. The custom domain is checked only when attach reported success, and only if the host resolves.
 
@@ -64,7 +64,7 @@ npm run deploy       # build, then Worker
 
 ## Migrations
 
-Add `server/src/db/migrations/0004_short_name.sql` (next number, lowercase words, `.sql`). Files run in filename order. Don't edit one that `schema_migrations` already records.
+Add `server/src/db/migrations/0005_short_name.sql` (next number, lowercase words, `.sql`). `0004_auth.sql` already exists. Files run in filename order. Don't edit one that `schema_migrations` already records.
 
 `npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) and applies only files that are not recorded. Each file and its insert run in one transaction. Logs are `applied <file>` or `skipped <file>`. It never prints `DATABASE_URL`.
 

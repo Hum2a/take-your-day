@@ -14,9 +14,10 @@ import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { memoryAdapter, type MemoryDB } from '@better-auth/memory-adapter'
 import { magicLink } from 'better-auth/plugins'
+import { eq } from 'drizzle-orm'
 import { claimLegacyDb, emailsMatch } from './claim.ts'
 import { getDb } from './db.ts'
-import { authSchema } from './db/schema.ts'
+import { authSchema, authUser } from './db/schema.ts'
 import { DEFAULT_AUTH_EMAIL_FROM, sendResendEmail } from './email.ts'
 import { claimLegacyMemory } from './state-store.ts'
 
@@ -30,6 +31,8 @@ export type AuthBindings = {
   OWNER_EMAIL?: string
   GOOGLE_CLIENT_ID?: string
   GOOGLE_CLIENT_SECRET?: string
+  /** Set to `1` only for tests and local wrangler. Production must use DATABASE_URL. */
+  AUTH_USE_MEMORY?: string
 }
 
 export type SessionUser = {
@@ -80,12 +83,52 @@ function databaseUrl(env: AuthBindings | undefined): string | undefined {
   return trimmed(env?.DATABASE_URL)
 }
 
+function memoryAllowed(env: AuthBindings | undefined): boolean {
+  return trimmed(env?.AUTH_USE_MEMORY) === '1'
+}
+
+function authStoreReady(env: AuthBindings | undefined): boolean {
+  return Boolean(databaseUrl(env) || memoryAllowed(env))
+}
+
 export function googleEnabled(env: AuthBindings | undefined): boolean {
   return Boolean(trimmed(env?.GOOGLE_CLIENT_ID) && trimmed(env?.GOOGLE_CLIENT_SECRET))
 }
 
 export function authPublicConfig(env: AuthBindings | undefined): { magicLink: boolean; google: boolean } {
-  return { magicLink: true, google: googleEnabled(env) }
+  const ready = Boolean(
+    trimmed(env?.BETTER_AUTH_SECRET) && trimmed(env?.RESEND_API_KEY) && authStoreReady(env),
+  )
+  return { magicLink: ready, google: ready && googleEnabled(env) }
+}
+
+function extraTrustedOrigins(raw: string | undefined): string[] {
+  if (!raw) return []
+  const origins: string[] = []
+  for (const item of raw.split(',')) {
+    const origin = item.trim().replace(/\/+$/, '')
+    if (!origin) continue
+    try {
+      const url = new URL(origin)
+      if (url.origin !== origin) continue
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') continue
+      origins.push(origin)
+    } catch {
+      // Skip a value that is not an origin. CORS already ignores it.
+    }
+  }
+  return origins
+}
+
+function memoryUserEmail(userId: string): string | undefined {
+  const rows = memoryDb.user
+  if (!Array.isArray(rows)) return undefined
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const record = row as { id?: unknown; email?: unknown }
+    if (record.id === userId && typeof record.email === 'string') return record.email
+  }
+  return undefined
 }
 
 function fromAddress(env: AuthBindings): string {
@@ -97,6 +140,7 @@ function createAuth(env: AuthBindings | undefined) {
   if (!secret || !env) return null
 
   const url = databaseUrl(env)
+  if (!url && !memoryAllowed(env)) return null
   const baseURL = trimmed(env.BETTER_AUTH_URL) ?? 'http://localhost:8787'
   const ownerEmail = trimmed(env.OWNER_EMAIL)
   const resendKey = trimmed(env.RESEND_API_KEY)
@@ -119,7 +163,7 @@ function createAuth(env: AuthBindings | undefined) {
     secret,
     baseURL,
     basePath: '/api/auth',
-    trustedOrigins: TRUSTED_ORIGINS,
+    trustedOrigins: [...TRUSTED_ORIGINS, ...extraTrustedOrigins(env.CORS_ORIGIN)],
     telemetry: { enabled: false },
     // Localhost tests and wrangler dev send several links in one minute.
     // Production https keeps the library default limiter.
@@ -154,9 +198,28 @@ function createAuth(env: AuthBindings | undefined) {
       session: {
         create: {
           after: async (session, context) => {
-            const email = context
-              ? (await context.context.internalAdapter.findUserById(session.userId))?.email
-              : undefined
+            let email: string | undefined
+            try {
+              if (context) {
+                email = (await context.context.internalAdapter.findUserById(session.userId))?.email
+              }
+              if (!email && url) {
+                const rows = await getDb(url)
+                  .select({ email: authUser.email })
+                  .from(authUser)
+                  .where(eq(authUser.id, session.userId))
+                  .limit(1)
+                email = rows[0]?.email
+              }
+              if (!email) email = memoryUserEmail(session.userId)
+            } catch {
+              console.error('legacy state claim failed')
+              return
+            }
+            if (!email) {
+              console.error('legacy state claim failed')
+              return
+            }
             await claimFor(session.userId, email)
           },
         },

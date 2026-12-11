@@ -17,6 +17,7 @@ const AUTH_ENV = {
   RESEND_API_KEY: 'test-resend-key',
   AUTH_EMAIL_FROM: 'Take Your Day <reminders@humza.website>',
   OWNER_EMAIL: 'owner@example.com',
+  AUTH_USE_MEMORY: '1',
 }
 const ORIGIN = 'http://localhost:8787'
 
@@ -70,27 +71,48 @@ function sampleState(createdAt = '2026-01-01T00:00:00.000Z'): AppState {
   return { ...emptyState(), createdAt }
 }
 
+function clauseStrings(clause: unknown): string {
+  const seen = new Set<unknown>()
+  const parts: string[] = []
+  const walk = (value: unknown) => {
+    if (typeof value === 'string') {
+      parts.push(value)
+      return
+    }
+    if (!value || typeof value !== 'object' || seen.has(value)) return
+    seen.add(value)
+    for (const item of Object.values(value as Record<string, unknown>)) walk(item)
+  }
+  walk(clause)
+  return parts.join('\n')
+}
+
 function installDb(options?: { failExecute?: boolean; failSelect?: boolean }) {
-  let stored: AppState | null = null
+  const rows = new Map<string, AppState>()
   const execute = vi.fn(async () => {
     if (options?.failExecute) throw new Error('connect failed')
     return [{ '?column?': 1 }]
   })
-  const limit = vi.fn(async () => {
-    if (options?.failSelect) throw new Error('select failed')
-    return stored ? [{ state: stored, userId: FIXED_USER_ID }] : []
-  })
-  const where = vi.fn(() => ({ limit }))
+  const where = vi.fn((clause: unknown) => ({
+    limit: vi.fn(async () => {
+      if (options?.failSelect) throw new Error('select failed')
+      const text = clauseStrings(clause)
+      const userId = [...rows.keys()].find((id) => text.includes(id))
+      if (!userId) return []
+      const state = rows.get(userId)
+      return state ? [{ state, userId }] : []
+    }),
+  }))
   const from = vi.fn(() => ({ where }))
   const select = vi.fn(() => ({ from }))
   const onConflictDoUpdate = vi.fn(async () => undefined)
   const values = vi.fn((vals: { state: AppState; userId: string }) => {
-    stored = vals.state
+    rows.set(vals.userId, vals.state)
     return { onConflictDoUpdate }
   })
   const insert = vi.fn(() => ({ values }))
   vi.mocked(getDb).mockReturnValue({ execute, select, insert } as never)
-  return { execute, select, insert, values, onConflictDoUpdate }
+  return { execute, select, insert, values, onConflictDoUpdate, rows }
 }
 
 beforeEach(() => {
@@ -287,6 +309,14 @@ describe('neon path (DATABASE_URL binding)', () => {
     expect(put.status).toBe(200)
     expect(db.values).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-a', state }))
     expect(db.values).not.toHaveBeenCalledWith(expect.objectContaining({ userId: FIXED_USER_ID }))
+    db.rows.set(FIXED_USER_ID, { ...sampleState(), yen: 1 })
+    const again = await app.request('/api/state', {}, env)
+    expect(again.status).toBe(200)
+    await expect(again.json()).resolves.toEqual(state)
+    vi.mocked(auth.getSessionUser).mockResolvedValue({ id: 'user-b', email: 'b@example.com', name: 'B' })
+    const other = await app.request('/api/state', {}, env)
+    expect(other.status).toBe(404)
+    vi.mocked(auth.getSessionUser).mockResolvedValue({ id: 'user-a', email: 'a@example.com', name: 'A' })
     expect(db.onConflictDoUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         set: expect.objectContaining({ state }),
@@ -354,6 +384,52 @@ describe('auth config', () => {
       GOOGLE_CLIENT_SECRET: 'google-secret',
     })
     await expect(on.json()).resolves.toEqual({ magicLink: true, google: true })
+  })
+
+  it('does not advertise magic link without a store and a Resend key', async () => {
+    const res = await app.request('/api/auth/config', {}, {
+      BETTER_AUTH_SECRET: AUTH_ENV.BETTER_AUTH_SECRET,
+      RESEND_API_KEY: AUTH_ENV.RESEND_API_KEY,
+    })
+    await expect(res.json()).resolves.toEqual({ magicLink: false, google: false })
+    const post = await app.request('/api/auth/sign-in/magic-link', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ email: 'a@example.com', callbackURL: '/' }),
+    }, {
+      BETTER_AUTH_SECRET: AUTH_ENV.BETTER_AUTH_SECRET,
+      RESEND_API_KEY: AUTH_ENV.RESEND_API_KEY,
+      BETTER_AUTH_URL: AUTH_ENV.BETTER_AUTH_URL,
+    })
+    expect(post.status).toBe(503)
+  })
+
+  it('trusts an extra CORS_ORIGIN on magic link', async () => {
+    const extra = 'https://day.example.com'
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (target.startsWith('https://api.resend.com/')) {
+        return new Response(JSON.stringify({ id: 'email_test' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response('unexpected', { status: 500 })
+    })
+    try {
+      const post = await app.request(
+        `${ORIGIN}/api/auth/sign-in/magic-link`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: extra },
+          body: JSON.stringify({ email: 'a@example.com', callbackURL: '/' }),
+        },
+        { ...AUTH_ENV, CORS_ORIGIN: `${extra}, not a url` },
+      )
+      expect(post.status, await post.clone().text()).toBe(200)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('does not start auth without a secret', async () => {

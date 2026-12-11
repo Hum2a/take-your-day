@@ -65,16 +65,25 @@ npm run preview    # serve the production build locally
 
 Node 22+ is enough (`node -v`). Node 24 works too.
 
-The production bundle calls same-origin `/api` when `VITE_API_URL` is unset or empty, because the Worker serves the SPA and the API together. Set `VITE_API_URL` (`.env`, see `.env.example`) to an absolute origin when Vite dev should talk to that host. Requests send cookies. Signed in and saving shows **Synced**. Health failed shows **Local mode — not synced**. Signed out shows **Local only** and the line "Local only, not saved to an account". Vite dev with no `VITE_API_URL` stays on this device only.
+The production bundle calls same-origin `/api` when `VITE_API_URL` is unset or empty, because the Worker serves the SPA and the API together. Signed in and a successful save shows **Synced**. A failed save shows **Saved here — tap to retry sync**. Health failed shows **Local mode — not synced**. Signed out shows **Local only** and the line "Local only, not saved to an account". Vite dev with no `VITE_API_URL` stays on this device only.
+
+Sign-in cookies are SameSite=Lax and belong to the host that served the page. Pointing Vite at `https://take-your-day-api.humzab.workers.dev` (or any other origin) can see health, but it cannot keep a session. For local sign-in, run `npm run dev:api` and open http://127.0.0.1:8787 after `npm run build`. That origin is the page and the API.
 
 `npm run dev:api` reads Worker bindings from gitignored `.dev.vars`, not from `.env`:
 
 ```bash
-# .dev.vars
-DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
+# .dev.vars  (names only here — put real values in the gitignored file)
+BETTER_AUTH_SECRET=
+RESEND_API_KEY=
+OWNER_EMAIL=
+BETTER_AUTH_URL=http://127.0.0.1:8787
+# Local stub only. Do not set this on the deployed Worker.
+AUTH_USE_MEMORY=1
+# Optional, instead of AUTH_USE_MEMORY, to use Neon from wrangler dev:
+# DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 ```
 
-Without that line the API stays on the in-memory stub and health reports `database: "local-memory-stub"`.
+Without `DATABASE_URL`, health reports `database: "local-memory-stub"`. Auth still needs `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and either `DATABASE_URL` or `AUTH_USE_MEMORY=1`. Without those, `/api/auth/config` reports `magicLink: false` and sign-in is not offered. `AUTH_USE_MEMORY` is for this machine only. A deployed Worker with no `DATABASE_URL` does not keep sessions.
 
 Database changes are SQL files applied by `npm run db:migrate`. See **Migrations** below.
 
@@ -113,7 +122,7 @@ CORS allows `https://take-your-day.pages.dev` and its subdomains (harmless; Page
 
 ## Migrations
 
-SQL files live in `server/src/db/migrations/`. Name the next file with the next number and a short description, for example `0004_short_name.sql`. The runner applies `*.sql` in filename order. Don't edit a file after it has been applied.
+SQL files live in `server/src/db/migrations/`. Name the next file with the next number and a short description, for example `0005_short_name.sql`. The runner applies `*.sql` in filename order. Don't edit a file after it has been applied.
 
 `npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) if needed. Each new file runs in one transaction with the insert that records it. A file already recorded is skipped. The log says `applied <file>` or `skipped <file>`. The connection string is not printed.
 
@@ -153,7 +162,7 @@ The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**
 
 1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` are set. Do not recreate them with a guessed value. `RESEND_API_KEY` is already set. Google secrets are optional.
 2. Actions → **Deploy** → **Run workflow** on the branch to ship. Input `attach_domain` defaults to true.
-3. The job builds the frontend with `VITE_API_URL` empty, then `wrangler deploy -c wrangler.worker.toml` (static assets plus the API). It sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set) so the values are not echoed.
+3. The job checks the required repository secrets, sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set; if neither Google secret is set it deletes any previous Google bindings), then `wrangler deploy -c wrangler.worker.toml`. Values are not echoed. A missing required secret stops the job before that deploy.
 4. If `attach_domain` is true, it looks up the zone `humza.website` and `PUT`s `take-your-day.humza.website` onto Worker `take-your-day-api`. If that fails because the hostname is still on Pages, the log prints the API error as a warning and the job continues. workers.dev still serves the app. There is no `routes` custom domain in the toml, because a failed attach there would fail `wrangler deploy`.
 5. Smoke checks hit the workers.dev URL: `/api/health` must report `ok: true` and `database: "neon"`, `/` and `/mementos` return the app HTML, `/manifest.webmanifest` and `/sw.js` return 200, and unauthenticated `GET` and `PUT /api/state` return 401. The script does not write state. When the domain attach succeeded, the same checks run against https://take-your-day.humza.website if it resolves; a DNS or certificate failure there is a warning, not a failed job.
 

@@ -64,6 +64,7 @@ import {
   pullFromApi,
   pushToApi,
   requestMagicLink,
+  sameState,
   saveLocal,
   signOutAccount,
   startGoogleSignIn,
@@ -238,6 +239,7 @@ export default function App() {
   const [apiUp, setApiUp] = useState(false)
   const [session, setSession] = useState<AuthUser | null>(null)
   const [googleOn, setGoogleOn] = useState(false)
+  const [magicLinkOn, setMagicLinkOn] = useState(false)
   const [pushEnabled, setPushEnabled] = useState(false)
   const [accountPrompt, setAccountPrompt] = useState<null | 'upload' | 'conflict'>(null)
   const [signInEmail, setSignInEmail] = useState('')
@@ -269,6 +271,7 @@ export default function App() {
   const stateRef = useRef(state)
   const pushEnabledRef = useRef(false)
   const lastPushOkRef = useRef<boolean | null>(null)
+  const bootEpoch = useRef(0)
   pushEnabledRef.current = pushEnabled
   lastPushOkRef.current = lastPushOk
   useEffect(() => {
@@ -358,60 +361,72 @@ export default function App() {
   }, [state, pushEnabled])
 
   // Health, then session. Signed out stays on localStorage and does not upload.
+  // A newer boot or a sign-out invalidates an in-flight reconciliation.
+  async function reconcileAccount() {
+    const epoch = ++bootEpoch.current
+    const stale = () => bootEpoch.current !== epoch
+    const status = await checkApi()
+    if (stale()) return
+    if (status !== 'synced') {
+      setApiUp(false)
+      setSync(status)
+      setSession(null)
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    setApiUp(true)
+    const [who, config] = await Promise.all([fetchSession(), fetchAuthConfig()])
+    if (stale()) return
+    setMagicLinkOn(config.magicLink)
+    setGoogleOn(config.google)
+    setSession(who)
+    if (!who) {
+      setSync('local')
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    const remote = await pullFromApi()
+    if (stale()) return
+    const local = stateRef.current
+    if (remote.kind === 'unavailable') {
+      setSync('offline')
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    if (remote.kind === 'ok') {
+      if (hasUserData(local) && !sameState(local, remote.state)) {
+        pendingRemote.current = remote.state
+        setAccountPrompt('conflict')
+        setSync('synced')
+        setPushEnabled(false)
+        pushEnabledRef.current = false
+        return
+      }
+      setState({ ...emptyState(), ...remote.state })
+      setPushEnabled(true)
+      pushEnabledRef.current = true
+      setSync('synced')
+      return
+    }
+    if (hasUserData(local)) {
+      setAccountPrompt('upload')
+      setSync('synced')
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    setPushEnabled(true)
+    pushEnabledRef.current = true
+    setSync('synced')
+  }
+
   // Coming back to the tab retries a failed push; it does not overwrite state.
   useEffect(() => {
     let cancelled = false
-    async function boot() {
-      const status = await checkApi()
-      if (cancelled) return
-      if (status !== 'synced') {
-        setApiUp(false)
-        setSync(status)
-        setSession(null)
-        setPushEnabled(false)
-        return
-      }
-      setApiUp(true)
-      const [who, config] = await Promise.all([fetchSession(), fetchAuthConfig()])
-      if (cancelled) return
-      setGoogleOn(config.google)
-      setSession(who)
-      if (!who) {
-        setSync('local')
-        setPushEnabled(false)
-        return
-      }
-      const remote = await pullFromApi()
-      if (cancelled) return
-      const local = stateRef.current
-      if (remote.kind === 'unavailable') {
-        setSync('offline')
-        setPushEnabled(false)
-        return
-      }
-      if (remote.kind === 'ok') {
-        if (hasUserData(local) && JSON.stringify(local) !== JSON.stringify(remote.state)) {
-          pendingRemote.current = remote.state
-          setAccountPrompt('conflict')
-          setSync('synced')
-          setPushEnabled(false)
-          return
-        }
-        setState({ ...emptyState(), ...remote.state })
-        setPushEnabled(true)
-        setSync('synced')
-        return
-      }
-      if (hasUserData(local)) {
-        setAccountPrompt('upload')
-        setSync('synced')
-        setPushEnabled(false)
-        return
-      }
-      setPushEnabled(true)
-      setSync('synced')
-    }
-    void boot()
+    void reconcileAccount()
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return
       void (async () => {
@@ -434,6 +449,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
+      bootEpoch.current += 1
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
@@ -448,9 +464,13 @@ export default function App() {
       return
     }
     setApiUp(true)
-    if (!session || !pushEnabled) {
-      setSync(session ? 'synced' : 'local')
-      pushToast(session ? 'Choose what to save before syncing' : 'Server is back. Sign in to save to an account.')
+    if (!session) {
+      setSync('local')
+      pushToast('Server is back. Sign in to save to an account.')
+      return
+    }
+    if (!pushEnabled) {
+      await reconcileAccount()
       return
     }
     const ok = await pushToApi(stateRef.current)
@@ -828,13 +848,15 @@ export default function App() {
   }
 
   async function signOut() {
-    await signOutAccount()
-    setSession(null)
+    bootEpoch.current += 1
+    pushEnabledRef.current = false
     setPushEnabled(false)
     setAccountPrompt(null)
+    setSession(null)
     setLastPushOk(null)
     setSync('local')
     setSignInNote('')
+    await signOutAccount()
   }
 
   // --- Deletes: two taps (delete button, then confirm), never silent.
@@ -1059,23 +1081,27 @@ export default function App() {
         </p>
       )}
 
-      {!session && apiUp && (
+      {!session && apiUp && (magicLinkOn || googleOn) && (
         <form className="form-card auth-card" onSubmit={(event) => void submitMagicLink(event)}>
           <h2>Sign in</h2>
-          <label>
-            Email
-            <input
-              type="email"
-              autoComplete="email"
-              value={signInEmail}
-              onChange={(event) => setSignInEmail(event.target.value)}
-              required
-            />
-          </label>
+          {magicLinkOn && (
+            <label>
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                value={signInEmail}
+                onChange={(event) => setSignInEmail(event.target.value)}
+                required
+              />
+            </label>
+          )}
           <div className="auth-actions">
-            <button type="submit" className="btn-primary" disabled={signInBusy}>
-              Email me a sign-in link
-            </button>
+            {magicLinkOn && (
+              <button type="submit" className="btn-primary" disabled={signInBusy}>
+                Email me a sign-in link
+              </button>
+            )}
             {googleOn && (
               <button
                 type="button"

@@ -7,7 +7,7 @@
 // If the API is unreachable, everything keeps working locally and the UI says so.
 // Nothing here throws when offline — a failed sync is a status, not an error.
 
-import { emptyState, type AppState, type Confidant, type Task } from './types'
+import { DEFAULT_LOCATIONS, emptyState, type AppState, type Confidant, type Task } from './types'
 
 const STORAGE_KEY = 'take-your-day:v1'
 
@@ -107,10 +107,26 @@ export type RemoteState =
   | { kind: 'ok'; state: AppState }
   | { kind: 'unavailable' }
 
+const DEFAULT_LOCATION_IDS = new Set(DEFAULT_LOCATIONS.map((location) => location.id))
+
+function sortValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortValue)
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, sortValue(record[key])]))
+  }
+  return value
+}
+
+/** Key order does not count as a difference. Postgres jsonb may reorder keys. */
+export function sameState(a: AppState, b: AppState): boolean {
+  return JSON.stringify(sortValue(a)) === JSON.stringify(sortValue(b))
+}
+
 /** True when this device has something worth asking about before upload. */
 export function hasUserData(state: AppState): boolean {
-  const xp = state.xp
-  const xpAny = xp.knowledge + xp.guts + xp.charm + xp.kindness + xp.proficiency > 0
+  const xpAny = Object.values(state.xp).some((value) => value !== 0)
+  const customLocation = (state.locations ?? []).some((location) => !DEFAULT_LOCATION_IDS.has(location.id))
   return (
     state.tasks.length > 0 ||
     state.confidants.length > 0 ||
@@ -123,6 +139,7 @@ export function hasUserData(state: AppState): boolean {
     (state.yen ?? 0) > 0 ||
     (state.seasonsCompleted ?? 0) > 0 ||
     Object.keys(state.days).length > 0 ||
+    customLocation ||
     xpAny
   )
 }
@@ -143,7 +160,7 @@ export async function fetchAuthConfig(): Promise<{ magicLink: boolean; google: b
   if (API_URL === undefined) return { magicLink: false, google: false }
   try {
     const res = await fetch(`${API_URL}/api/auth/config`, { ...credentials, signal: AbortSignal.timeout(3000) })
-    if (!res.ok) return { magicLink: true, google: false }
+    if (!res.ok) return { magicLink: false, google: false }
     const body = (await res.json()) as { magicLink?: boolean; google?: boolean }
     return { magicLink: body.magicLink !== false, google: body.google === true }
   } catch {

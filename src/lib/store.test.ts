@@ -2,7 +2,7 @@
 // deterministic (they return local/false without touching the network);
 // validateImport is pure and fully covered here.
 import { describe, expect, it } from 'vitest'
-import { checkApi, hasUserData, pushToApi, resolveApiBase, validateImport } from './store'
+import { checkApi, hasUserData, pushToApi, resolveApiBase, sameState, validateImport } from './store'
 import { emptyState } from './types'
 
 describe('resolveApiBase', () => {
@@ -23,6 +23,12 @@ describe('resolveApiBase', () => {
   it('treats a fresh local save as empty', () => {
     expect(hasUserData(emptyState())).toBe(false)
     expect(hasUserData({ ...emptyState(), yen: 1 })).toBe(true)
+    expect(hasUserData({ ...emptyState(), xp: { ...emptyState().xp, guts: -1 } })).toBe(true)
+    expect(hasUserData({ ...emptyState(), locations: [...(emptyState().locations ?? []), { id: 'loc-mine', name: 'Studio', icon: '✦', blurb: '' }] })).toBe(true)
+    const flipped = { ...emptyState(), yen: 4 }
+    const reordered = Object.fromEntries(Object.keys(flipped).reverse().map((key) => [key, flipped[key as keyof typeof flipped]]))
+    expect(sameState(flipped, reordered as typeof flipped)).toBe(true)
+    expect(sameState(flipped, { ...emptyState(), yen: 5 })).toBe(false)
   })
 
   it('stays local-only in dev when the variable is unset', () => {

@@ -173,6 +173,8 @@ section { margin-bottom: 1rem; position: relative; }
   display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
   margin: 0.75rem 1rem 0; font-size: 0.85rem;
 }
+.account-line span { min-width: 0; overflow-wrap: anywhere; }
+.account-line .btn-ghost { flex: none; }
 .auth-card { margin: 0.75rem 1rem 0; }
 .auth-card h2 { margin: 0 0 0.6rem; font-size: 1.1rem; text-transform: uppercase; }
 .auth-actions { display: flex; flex-direction: column; gap: 0.5rem; }
