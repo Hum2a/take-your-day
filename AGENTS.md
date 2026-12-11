@@ -90,6 +90,10 @@ Google redirect URI, when `BETTER_AUTH_URL` is the custom domain: `https://take-
 
 No picker UI in this change. Call these routes with the session cookie (`credentials: 'include'`). Every authenticated route uses `session.user.id` only. A body or query user id is ignored. Responses are JSON unless the unsubscribe link says otherwise.
 
+**Live status (checked 2026-12-11):** this contract is live on https://take-your-day.humza.website. PR #20 was merged into `main` (`6ccb694`), Deploy run [48732316210](https://github.com/Hum2a/take-your-day/actions/runs/48732316210) shipped that commit at 06:57 UTC, and the Worker's cron `*/15 * * * *` is registered in Cloudflare. Migration `0005_reminders.sql` had not been run after the merge; Migrate run [48738976400](https://github.com/Hum2a/take-your-day/actions/runs/48738976400) applied it at 07:45 UTC, so `notification_settings`, `item_reminders` and `sent_reminders` now exist. Before that run, requests without a session got `401` from these routes even though the tables were missing, so a `401` alone does not show the migration ran. Signed-in checks with a test account matched the examples below. Send from `Take Your Day <reminders@humza.website>`; the `humza.website` domain is verified in Resend with sending enabled.
+
+All routes are same-origin `/api` on the Worker and need the session cookie, except the two unsubscribe routes. Without a session the authenticated routes return `401` `{ "error": "unauthorized" }`.
+
 `emailEnabled` defaults to **false**. Each item defaults to `off` when it has no `item_reminders` row. Both have to be on before the cron sends. Defaulting the master switch to true would email the user as soon as they opted in the first item. The default false is the consent for the mailbox. Items stay off for existing saves.
 
 The choice is **not** a field on `Task` or `Deadline`. `PUT /api/state` replaces the JSON blob and must not be required to round-trip reminder settings. Titles, stats, Confidants, Calling Card targets, and due dates are read from that user's `user_state.state` when a reminder is sent.
