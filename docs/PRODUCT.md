@@ -39,7 +39,9 @@ Use these words. Do not rename them in UI copy or in types.
 | Downtime | A book, film, or place. Finishing one gives +1 XP in its stat. |
 | Velvet Room | Tips, habit fusion, and the Compendium. |
 | Hideout | Read-only view of the crew. No chat. |
-| Yen / pay | Fake score from part-time job shifts; framed as pay per workday for a 9–5 worker. It buys nothing. |
+| Yen / pay | Fake score from job shifts, per currency (presets in Settings; old jobs stay yen). Balances are never converted or summed across currencies. It buys nothing. |
+| Presets | User-written workplace, role and currency lists (Settings → Presets) so adding a job is picking, not typing. |
+| Full-time job | Mon–Fri, Afternoon slot by default (both editable); workday shifts auto-created over a rolling 4-week window, with per-date annual-leave / half-day exceptions. |
 | New Game+ | An explicit new season. Not a wipe. |
 
 ## Numbers the code and README agree on
@@ -90,7 +92,7 @@ Per task and per deadline, a reminder can be `off` (the default), `morning-of`, 
 
 ### Later tier (on main, on top of v1)
 
-Adult-life framing (life stage, workdays, adult-admin templates, 9–5 Work presentation), part-time jobs and a yen balance, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
+Adult-life framing (life stage, workdays, adult-admin templates, 9–5 Work presentation), part-time and full-time jobs with presets, per-currency pay balances and annual-leave/half-day exceptions, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
 
 Season flavour, from `SEASON_INFO`: spring = new routines, summer = long days, autumn = focus weeks, winter = slow and steady. Northern-hemisphere calendar months in `seasonForDate`.
 

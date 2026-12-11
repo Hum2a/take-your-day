@@ -102,15 +102,69 @@ export type Recurrence = 'none' | 'daily' | 'weekly'
 /** A part-time job (Later tier): a recurring slot activity that pays
  *  fake yen and trains stats, like working at a shop in P5. Yen is
  *  flavour / a score only — it buys nothing yet. */
+export type JobKind = 'part-time' | 'full-time'
+
+/** A per-date exception on a full-time job: annual leave removes that
+ *  day's auto shift; a half day moves it to the morning or afternoon
+ *  (and pays half). Completed shifts are never touched. */
+export interface JobException {
+  id: string
+  date: string // ISO date
+  kind: 'annual-leave' | 'half-day'
+  /** Which half is worked, for half days. */
+  half?: 'morning' | 'afternoon'
+}
+
 export interface Job {
   id: string
+  /** Display name; for new jobs this is the role. Kept as `title` so old
+   *  saves and shift titles keep working unchanged. */
   title: string
   workplace: string
-  /** Fake yen earned per shift. */
+  /** Role, picked from presets. Absent on old saves (title was the role). */
+  role?: string
+  /** Absent on old saves = part-time, exactly as before. */
+  kind?: JobKind
+  /** Currency code (e.g. GBP). Absent on old saves = JPY (yen). */
+  currency?: string
+  /** Pay earned per shift / per workday, in the job's currency. The field
+   *  keeps its old name so old saves and mechanics are untouched. */
   yenPerShift: number
   /** Stats a shift trains (1-2). */
   stats: StatKey[]
+  /** Full-time only: ISO weekdays worked. Default Mon–Fri. */
+  workdays?: number[]
+  /** Full-time only: slot the auto shift lands in. Default afternoon. */
+  slot?: Slot
+  /** Full-time only: annual leave / half-day exceptions by date. */
+  exceptions?: JobException[]
   createdAt: string
+}
+
+/** One currency the user can pick for a job's pay. */
+export interface CurrencyPreset {
+  code: string // e.g. GBP
+  symbol: string // e.g. £
+}
+
+/** User-written preset lists (Settings → Presets), so adding a job is
+ *  picking, not typing. Structured by category so more can be added
+ *  later without reshaping saved data. */
+export interface Presets {
+  workplaces: string[]
+  roles: string[]
+  currencies: CurrencyPreset[]
+}
+
+export const DEFAULT_PRESETS: Presets = {
+  workplaces: [],
+  roles: [],
+  currencies: [
+    { code: 'GBP', symbol: '£' },
+    { code: 'USD', symbol: '$' },
+    { code: 'EUR', symbol: '€' },
+    { code: 'JPY', symbol: '¥' },
+  ],
 }
 
 /** A season of the year, derived from the date. Used for seasonal
@@ -174,8 +228,14 @@ export interface Task {
   fusedFrom?: string[]
   /** Part-time job this shift belongs to, if it is a job shift. */
   jobId?: string
-  /** Fake yen this task pays when completed (job shifts). */
+  /** Pay this task pays when completed (job shifts), in `currency`.
+   *  Field name kept from the yen-only days for save compatibility. */
   yen?: number
+  /** Currency code for `yen`. Absent = JPY. */
+  currency?: string
+  /** True for shifts auto-created by a full-time job (future ones are
+   *  hidden from request lists until their day arrives). */
+  autoJobShift?: boolean
   /** Local spot this task happens at (a Location id), if any. */
   location?: string
 }
@@ -280,7 +340,12 @@ export interface AppState {
   createdAt: string
   /** Later tier: part-time jobs and the fake yen balance they earn. */
   jobs?: Job[]
+  /** Yen balance (JPY pay). Other currencies live in `balances`. */
   yen?: number
+  /** Pay balances per non-JPY currency code. No conversion, ever. */
+  balances?: Record<string, number>
+  /** User-written presets (workplaces, roles, currencies). */
+  presets?: Presets
   /** Later tier: planned big event days (good things to look forward to). */
   events?: PlannedEvent[]
   /** Later tier: local spots. Defaults to DEFAULT_LOCATIONS when absent. */
@@ -312,6 +377,12 @@ export function emptyState(): AppState {
     createdAt: new Date().toISOString(),
     jobs: [],
     yen: 0,
+    balances: {},
+    presets: {
+      workplaces: [...DEFAULT_PRESETS.workplaces],
+      roles: [...DEFAULT_PRESETS.roles],
+      currencies: DEFAULT_PRESETS.currencies.map((c) => ({ ...c })),
+    },
     events: [],
     locations: [...DEFAULT_LOCATIONS],
     seasonsCompleted: 0,

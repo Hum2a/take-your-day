@@ -13,6 +13,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ADULT_TEMPLATES,
+  addPresetValue,
+  creditPay,
+  ensureFullTimeShifts,
+  formatMoney,
+  isFutureAutoShift,
+  jobCurrency,
+  nextShiftDate,
+  normalizePresets,
+  payBalances,
   applyConfidantPointsWithGates,
   arcanaStat,
   buildCompendium,
@@ -114,9 +123,12 @@ import {
   type DowntimeItem,
   type DowntimeKind,
   type Job,
+  type JobException,
+  type JobKind,
   type LifeStage,
   type Location,
   type PlannedEvent,
+  type Presets,
   type Recurrence,
   type Slot,
   type StatGate,
@@ -263,8 +275,10 @@ export default function App() {
     // them from emptyState() via loadLocal's merge.
     const loaded = loadLocal()
     const today = todayISO()
-    return {
+    return ensureFullTimeShifts({
       ...loaded,
+      presets: normalizePresets(loaded.presets),
+      balances: loaded.balances ?? {},
       tasks: rolloverRecurring(loaded.tasks, today, weekStartISO(today)),
       deadlines: loaded.deadlines ?? [],
       targets: loaded.targets ?? [],
@@ -281,7 +295,7 @@ export default function App() {
       lastSeasonStart: loaded.lastSeasonStart ?? loaded.createdAt.slice(0, 10),
       lifeStage: loaded.lifeStage,
       workdays: normalizeWorkdays(loaded.workdays),
-    }
+    }, today)
   })
   const [tab, setTab] = useState<Tab>('today')
   // Comic-panel-wipe tab transition (comic-panel-wipe specimen): the
@@ -528,7 +542,7 @@ export default function App() {
         pushEnabledRef.current = false
         return
       }
-      setState(normalizeState(remote.state))
+      setState(ensureFullTimeShifts(normalizeState(remote.state), todayISO()))
       setPushEnabled(true)
       pushEnabledRef.current = true
       setSync('synced')
@@ -650,7 +664,7 @@ export default function App() {
   const today = todayISO()
   const tomorrow = addDaysISO(today, 1)
   const weekStart = weekStartISO(today)
-  const todaysTasks = state.tasks.filter((t) => !t.done || t.doneDate === today)
+  const todaysTasks = state.tasks.filter((t) => (!t.done || t.doneDate === today) && !isFutureAutoShift(t, today))
   const todaysLog = state.days[today] ?? { date: today, slots: {}, completed: [] }
   const weather = todaysLog.weather ?? 'sunny'
   const tomorrowLog = state.days[tomorrow] ?? { date: tomorrow, slots: {}, completed: [] }
@@ -722,8 +736,10 @@ export default function App() {
       }
     }
 
-    // Part-time jobs: a completed shift pays its fake yen into the balance.
-    const yenEarned = task.yen ?? 0
+    // Job shifts pay into their currency's balance (yen unless the job
+    // says otherwise). Balances are never converted or summed together.
+    const payEarned = task.yen ?? 0
+    const payCurrency = task.currency ?? 'JPY'
 
     // All-Out Attack: all three slots filled and completed today. Show
     // the celebration once per day — a party, not a mechanic.
@@ -732,7 +748,7 @@ export default function App() {
       // log.completed already includes this task, so the day's tasks are
       // exactly the tasks in the log.
       const tasksDone = state.tasks.filter((t) => log.completed.includes(t.id))
-      const yenToday = tasksDone.reduce((sum, t) => sum + (t.yen ?? 0), 0)
+      const yenToday = tasksDone.filter((t) => (t.currency ?? 'JPY') === 'JPY').reduce((sum, t) => sum + (t.yen ?? 0), 0)
       aoa = { gains: xpDiff(finalXp, state.xp), yen: yenToday, tasks: tasksDone }
     }
 
@@ -744,7 +760,7 @@ export default function App() {
       days: nextDays,
       mementosFloors: finalFloors,
       floorPaid: finalFloorPaid,
-      yen: (s.yen ?? 0) + yenEarned,
+      ...creditPay(s, payEarned, payCurrency),
     }))
     if (ups.length > 0) setRankUps(ups)
     if (rankedConfidant) {
@@ -761,7 +777,8 @@ export default function App() {
     const xpText = Object.entries(gains)
       .map(([k, v]) => `+${v} ${statLabel(k as StatKey)} XP`)
       .join(' · ')
-    if (xpText) pushToast(xpText)
+    const payText = payEarned > 0 ? `+${formatMoney(payEarned, payCurrency, state.presets)}` : ''
+    if (xpText || payText) pushToast([xpText, payText].filter(Boolean).join(' · '))
     // Sounds: the completion chime first, then the fanfare if anything
     // ranked up, the slam if the day is an All-Out Attack, or a low buzz
     // if a Confidant is gate-blocked. One sting per moment — restrained.
@@ -784,6 +801,7 @@ export default function App() {
       fusedFrom?: string[]
       jobId?: string
       yen?: number
+      currency?: string
       location?: string
     },
     toastOverride?: string | null,
@@ -811,11 +829,77 @@ export default function App() {
     setLastAddedTaskId(task.id)
   }
 
-  /** Later tier: add a part-time job template (the shifts are tasks). */
-  function addJob(input: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) {
-    const job: Job = { id: uid(), createdAt: new Date().toISOString(), ...input }
-    setState((s) => ({ ...s, jobs: [...(s.jobs ?? []), job] }))
-    pushToast(state.lifeStage === 'nine-to-five' ? 'Work added — log a workday from Today' : 'Job added — schedule a shift from Today')
+  /** Add a job (part-time, or full-time with auto-created shifts).
+   *  A workplace/role typed via "Add new…" is saved into the presets. */
+  function addJob(input: {
+    title: string
+    role: string
+    workplace: string
+    kind: JobKind
+    currency: string
+    yenPerShift: number
+    stats: StatKey[]
+    workdays?: number[]
+    slot?: Slot
+  }) {
+    const job: Job = { id: uid(), createdAt: new Date().toISOString(), exceptions: [], ...input }
+    setState((s) => {
+      const presets = normalizePresets(s.presets)
+      const next: AppState = {
+        ...s,
+        jobs: [...(s.jobs ?? []), job],
+        presets: {
+          ...presets,
+          workplaces: addPresetValue(presets.workplaces, input.workplace),
+          roles: addPresetValue(presets.roles, input.role),
+        },
+      }
+      return ensureFullTimeShifts(next, today)
+    })
+    pushToast(
+      input.kind === 'full-time'
+        ? 'Full-time work added — workdays are on your calendar'
+        : state.lifeStage === 'nine-to-five'
+          ? 'Work added — log a workday from Today'
+          : 'Job added — schedule a shift from Today',
+    )
+  }
+
+  function updatePresets(presets: Presets) {
+    setState((s) => ({ ...s, presets: normalizePresets(presets) }))
+  }
+
+  /** Mark one date on a full-time job as annual leave / a half day
+   *  (or clear it with null). Completed shifts are never touched. */
+  function setJobException(jobId: string, date: string, exception: Omit<JobException, 'id' | 'date'> | null) {
+    setState((s) => {
+      const next: AppState = {
+        ...s,
+        jobs: (s.jobs ?? []).map((j) => {
+          if (j.id !== jobId) return j
+          const kept = (j.exceptions ?? []).filter((e) => e.date !== date)
+          return { ...j, exceptions: exception ? [...kept, { id: uid(), date, ...exception }] : kept }
+        }),
+      }
+      return ensureFullTimeShifts(next, today)
+    })
+    pushToast(
+      exception === null
+        ? 'Exception cleared — normal workday again'
+        : exception.kind === 'annual-leave'
+          ? `Annual leave booked for ${dayLabel(date)}`
+          : `Half day booked for ${dayLabel(date)}`,
+    )
+  }
+
+  function removeJobException(job: Job, exception: JobException) {
+    setJobException(job.id, exception.date, null)
+    pushToast('Exception removed', {
+      actionLabel: 'Undo',
+      durationMs: 5000,
+      onAction: () =>
+        setJobException(job.id, exception.date, { kind: exception.kind, half: exception.half }),
+    })
   }
 
   /** Later tier: schedule one shift of a job into a time slot today. The
@@ -829,6 +913,7 @@ export default function App() {
       slot,
       jobId: job.id,
       yen: job.yenPerShift,
+      currency: jobCurrency(job),
     })
   }
 
@@ -1223,7 +1308,7 @@ export default function App() {
           return
         }
         if (window.confirm('Replace your current data with the imported file? This can’t be undone.')) {
-          setState(imported)
+          setState(ensureFullTimeShifts(imported, todayISO()))
           pushToast('Data imported')
         }
       })
@@ -1391,6 +1476,8 @@ export default function App() {
             onPlanTomorrow={planTomorrow}
             onAddJob={addJob}
             onScheduleShift={scheduleShift}
+            onSetJobException={setJobException}
+            onRemoveJobException={removeJobException}
             onSlotAdd={(slot) => openTaskForm({ slot })}
             onDeleteTask={(t) => deleteTask(t.id, t.title)}
             onDeleteJob={(j) => deleteJob(j.id, j.title)}
@@ -1448,6 +1535,7 @@ export default function App() {
             onAddEvent={addEvent}
             onDeleteDeadline={(d) => deleteDeadline(d.id, d.title)}
             onDeleteEvent={(e) => deleteEvent(e.id, e.title)}
+            onSetJobException={setJobException}
             onGoToStats={() => requestTab('stats')}
           />
         )}
@@ -1487,6 +1575,8 @@ export default function App() {
 
       {showSettings && (
         <SettingsSection
+          presets={normalizePresets(state.presets)}
+          onPresets={updatePresets}
           lifeStage={state.lifeStage}
           workdays={normalizeWorkdays(state.workdays)}
           onLifeStage={setLifeStage}
@@ -1576,7 +1666,7 @@ export default function App() {
                   onClick={() => {
                     const remote = pendingRemote.current
                     pendingRemote.current = null
-                    if (remote) setState(normalizeState(remote))
+                    if (remote) setState(ensureFullTimeShifts(normalizeState(remote), todayISO()))
                     setAccountPrompt(null)
                     setPushEnabled(true)
                   }}
@@ -1763,10 +1853,125 @@ export default function App() {
 
 /* ---------------- Shared bits ---------------- */
 
+/** One preset list in Settings: Persona chips with a remove button each,
+ *  plus an add row. Writing presets here is what makes the job form a
+ *  picker instead of a typing exercise. */
+function PresetListEditor(props: {
+  label: string
+  values: string[]
+  placeholder: string
+  onChange: (values: string[]) => void
+}) {
+  const { label, values, placeholder, onChange } = props
+  const [draft, setDraft] = useState('')
+  function add() {
+    const next = addPresetValue(values, draft)
+    if (next.length !== values.length) onChange(next)
+    setDraft('')
+  }
+  return (
+    <div className="preset-editor">
+      <span className="picker-label">{label}</span>
+      {values.length === 0 && <p className="hint">None yet — add your first below.</p>}
+      <div className="preset-chips">
+        {values.map((value) => (
+          <span key={value} className="preset-chip">
+            ★ {value}
+            <button
+              type="button"
+              className="preset-remove"
+              aria-label={`Remove ${value} from ${label}`}
+              onClick={() => onChange(values.filter((v) => v !== value))}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="preset-add-row">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              add()
+            }
+          }}
+          placeholder={placeholder}
+          aria-label={`Add to ${label}`}
+        />
+        <button type="button" className="btn-primary btn-small" onClick={add} disabled={!draft.trim()}>
+          Add
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function CurrencyPresetEditor(props: {
+  values: Presets['currencies']
+  onChange: (values: Presets['currencies']) => void
+}) {
+  const { values, onChange } = props
+  const [code, setCode] = useState('')
+  const [symbol, setSymbol] = useState('')
+  const cleanCode = code.trim().toUpperCase()
+  const canAdd = /^[A-Z]{3}$/.test(cleanCode) && !!symbol.trim() && !values.some((c) => c.code === cleanCode)
+  function add() {
+    if (!canAdd) return
+    onChange([...values, { code: cleanCode, symbol: symbol.trim() }])
+    setCode('')
+    setSymbol('')
+  }
+  return (
+    <div className="preset-editor">
+      <span className="picker-label">Currencies</span>
+      {values.length === 0 && <p className="hint">None yet — jobs fall back to yen (¥) until you add one.</p>}
+      <div className="preset-chips">
+        {values.map((currency) => (
+          <span key={currency.code} className="preset-chip">
+            ★ {currency.symbol} {currency.code}
+            <button
+              type="button"
+              className="preset-remove"
+              aria-label={`Remove ${currency.code} from Currencies`}
+              onClick={() => onChange(values.filter((c) => c.code !== currency.code))}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="preset-add-row">
+        <input
+          value={code}
+          onChange={(e) => setCode(e.target.value.toUpperCase().slice(0, 3))}
+          placeholder="Code (GBP)"
+          aria-label="Currency code"
+          className="preset-code-input"
+        />
+        <input
+          value={symbol}
+          onChange={(e) => setSymbol(e.target.value.slice(0, 4))}
+          placeholder="Symbol (£)"
+          aria-label="Currency symbol"
+          className="preset-symbol-input"
+        />
+        <button type="button" className="btn-primary btn-small" onClick={add} disabled={!canAdd}>
+          Add
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Settings lives in one place now: sound, theme, version, your data,
  *  account, and the tour. It is a full section (overlay), not an eighth
  *  tab — the tab bar stays at seven, per the mobile-PWA rules. */
 function SettingsSection(props: {
+  presets: Presets
+  onPresets: (presets: Presets) => void
   lifeStage?: LifeStage
   workdays: number[]
   onLifeStage: (stage: LifeStage) => void
@@ -1780,7 +1985,7 @@ function SettingsSection(props: {
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, session, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, session, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
@@ -1832,6 +2037,28 @@ function SettingsSection(props: {
             </button>
           ))}
         </div>
+
+        <h3>Presets</h3>
+        <p className="hint">
+          Write your own lists once, then pick from them when you add a job — no retyping your workplace,
+          role or currency every time. Anything you type via “Add new…” in the job form lands here too.
+        </p>
+        <PresetListEditor
+          label="Workplaces"
+          values={presets.workplaces}
+          placeholder="e.g. The office / remote"
+          onChange={(workplaces) => onPresets({ ...presets, workplaces })}
+        />
+        <PresetListEditor
+          label="Roles"
+          values={presets.roles}
+          placeholder="e.g. Software engineer"
+          onChange={(roles) => onPresets({ ...presets, roles })}
+        />
+        <CurrencyPresetEditor
+          values={presets.currencies}
+          onChange={(currencies) => onPresets({ ...presets, currencies })}
+        />
 
         <h3>Sound</h3>
         <p className="hint">Original synthesized sounds — no game audio, no files.</p>
@@ -1957,8 +2184,20 @@ function TodayTab(props: {
   }) => void
   onWeather: (w: Weather) => void
   onPlanTomorrow: (slot: Slot, taskId: string) => void
-  onAddJob: (i: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) => void
+  onAddJob: (i: {
+    title: string
+    role: string
+    workplace: string
+    kind: JobKind
+    currency: string
+    yenPerShift: number
+    stats: StatKey[]
+    workdays?: number[]
+    slot?: Slot
+  }) => void
   onScheduleShift: (job: Job, slot: Slot) => void
+  onSetJobException: (jobId: string, date: string, exception: Omit<JobException, 'id' | 'date'> | null) => void
+  onRemoveJobException: (job: Job, exception: JobException) => void
   onSlotAdd: (slot: Slot) => void
   onDeleteTask: (t: Task) => void
   onDeleteJob: (j: Job) => void
@@ -1967,13 +2206,13 @@ function TodayTab(props: {
   taskFormPreset?: { slot?: Slot; confidantId?: string } | null
   taskFormKey: number
 }) {
-  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey } = props
   const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
-  const openTasks = state.tasks.filter((t) => !t.done)
+  const openTasks = state.tasks.filter((t) => !t.done && !t.autoJobShift)
   const season = seasonForDate(todayISO())
   const seasonInfo = SEASON_INFO[season]
   const jobs = state.jobs ?? []
-  const yen = state.yen ?? 0
+  const balances = payBalances(state)
   const nineToFive = state.lifeStage === 'nine-to-five'
   const framing = dayFraming(state.lifeStage, todayISO(), state.workdays)
   const workToday = !!state.lifeStage && isWorkday(todayISO(), state.workdays)
@@ -1993,7 +2232,12 @@ function TodayTab(props: {
       <h2>Today&apos;s plan</h2>
       <div className="season-banner">
         <strong>{seasonInfo.label}</strong> — {seasonInfo.blurb}
-        {yen > 0 && <span className="yen-badge">{nineToFive ? 'Pay ' : ''}<OdometerCounter value={yen} prefix="¥" /></span>}
+        {balances.map((b) => (
+          <span key={b.code} className="yen-badge">
+            {nineToFive ? 'Pay ' : ''}
+            {b.code === 'JPY' ? <OdometerCounter value={b.amount} prefix="¥" /> : formatMoney(b.amount, b.code, state.presets)}
+          </span>
+        ))}
       </div>
       {framing && (
         <p className="life-stage-banner">
@@ -2095,12 +2339,14 @@ function TodayTab(props: {
         )
       })}
 
-      <h3>{nineToFive ? 'Work' : 'Part-time jobs'}</h3>
+      <h3>{nineToFive ? 'Work' : 'Jobs'}</h3>
       <p className="hint">
-        {nineToFive
-          ? 'Log a workday in a slot: it trains stats and earns pay. Pay is a score for now — it buys nothing yet.'
-          : 'Work a shift in a slot: it trains stats and pays fake yen. Yen is a score for now — it buys nothing yet.'}
-        {yen > 0 ? ` You have ¥${yen.toLocaleString('en-GB')}.` : ''}
+        Part-time shifts are scheduled by hand; a full-time job puts its workdays on your calendar for you
+        (Monday–Friday, {slotLabel('afternoon', state.lifeStage)} by default), with annual leave and half days
+        as exceptions. Pay is a score for now — it buys nothing yet, and balances stay in their own currency.
+        {balances.length > 0
+          ? ` You have ${balances.map((b) => formatMoney(b.amount, b.code, state.presets)).join(' · ')}.`
+          : ''}
       </p>
       {jobs.length === 0 && (
         <p className="hint">
@@ -2111,41 +2357,206 @@ function TodayTab(props: {
         <JobRow
           key={job.id}
           job={job}
-          log={log}
+          state={state}
           lifeStage={state.lifeStage}
           onScheduleShift={onScheduleShift}
+          onSetException={onSetJobException}
+          onRemoveException={onRemoveJobException}
           onDelete={onDeleteJob}
         />
       ))}
-      <AddJobForm onAdd={onAddJob} lifeStage={state.lifeStage} />
+      <AddJobForm onAdd={onAddJob} lifeStage={state.lifeStage} presets={normalizePresets(state.presets)} />
 
       <AddTaskForm key={taskFormKey} state={state} onAdd={onAdd} preset={taskFormPreset} />
     </section>
   )
 }
 
-function JobRow(props: { job: Job; log: DayLog; lifeStage?: LifeStage; onScheduleShift: (job: Job, slot: Slot) => void; onDelete?: (job: Job) => void }) {
-  const { job, log, lifeStage, onScheduleShift, onDelete } = props
-  const nineToFive = lifeStage === 'nine-to-five'
-  const [slot, setSlot] = useState<Slot>('afternoon')
-  void log // The shift lands in the chosen slot via addTask; the slot card shows it.
+const WEEKDAYS: [number, string][] = [
+  [1, 'Mon'],
+  [2, 'Tue'],
+  [3, 'Wed'],
+  [4, 'Thu'],
+  [5, 'Fri'],
+  [6, 'Sat'],
+  [7, 'Sun'],
+]
+
+function workdaysSummary(workdays?: number[]): string {
+  const days = normalizeWorkdays(workdays)
+  if (days.join(',') === '1,2,3,4,5') return 'Mon–Fri'
+  if (days.length === 0) return 'No fixed days'
+  return WEEKDAYS.filter(([day]) => days.includes(day)).map(([, label]) => label).join(' · ')
+}
+
+/** Pick a preset value, or type a new one via "Add new…" (which the
+ *  parent saves into the presets on submit). With no presets yet the
+ *  field is plain free text with a pointer to Settings → Presets. */
+function PresetPicker(props: {
+  label: string
+  values: string[]
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+}) {
+  const { label, values, value, onChange, placeholder } = props
+  const [adding, setAdding] = useState(values.length === 0)
+  const selected = adding ? '__add_new__' : value
   return (
-    <div className="task-row">
+    <div>
+      <ChipPicker
+        label={label}
+        layout="cards"
+        scrollable={values.length > 4}
+        value={selected}
+        onChange={(next) => {
+          if (next === '__add_new__') {
+            setAdding(true)
+            onChange('')
+          } else {
+            setAdding(false)
+            onChange(next)
+          }
+        }}
+        hint={
+          values.length === 0 ? (
+            <p className="picker-empty">
+              No {label.toLowerCase()} presets yet — type one here and it is saved, or write your lists in
+              Settings → Presets.
+            </p>
+          ) : undefined
+        }
+        options={[
+          ...values.map((v) => ({ value: v, label: v })),
+          { value: '__add_new__', label: '＋ Add new…', sub: 'Type it once — saved as a preset' },
+        ]}
+      />
+      {adding && (
+        <label>
+          New {label.toLowerCase()}
+          <input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={placeholder}
+            required
+          />
+        </label>
+      )}
+    </div>
+  )
+}
+
+function JobRow(props: {
+  job: Job
+  state: AppState
+  lifeStage?: LifeStage
+  onScheduleShift: (job: Job, slot: Slot) => void
+  onSetException: (jobId: string, date: string, exception: Omit<JobException, 'id' | 'date'> | null) => void
+  onRemoveException: (job: Job, exception: JobException) => void
+  onDelete?: (job: Job) => void
+}) {
+  const { job, state, lifeStage, onScheduleShift, onSetException, onRemoveException, onDelete } = props
+  const nineToFive = lifeStage === 'nine-to-five'
+  const fullTime = job.kind === 'full-time'
+  const [slot, setSlot] = useState<Slot>('afternoon')
+  const [exceptionDate, setExceptionDate] = useState(todayISO())
+  const [exceptionKind, setExceptionKind] = useState<'annual-leave' | 'half-day'>('annual-leave')
+  const [half, setHalf] = useState<'morning' | 'afternoon'>('morning')
+  const exceptions = [...(job.exceptions ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+  const next = fullTime ? nextShiftDate(state, job.id, todayISO()) : null
+  return (
+    <div className="task-row job-row">
       <div className="task-main">
-        <strong>{job.title}</strong>
+        <strong>
+          {job.role ?? job.title}{' '}
+          <span className="picker-badge">{fullTime ? 'Full-time' : 'Part-time'}</span>
+        </strong>
         <span className="task-meta">
-          {job.workplace} · ¥{job.yenPerShift} {nineToFive ? 'pay per workday' : 'per shift'} · {job.stats.map(statLabel).join(' + ')} +1 XP each
+          {job.workplace} · {formatMoney(job.yenPerShift, jobCurrency(job), state.presets)}{' '}
+          {fullTime ? 'pay per workday' : nineToFive ? 'pay per workday' : 'per shift'} ·{' '}
+          {job.stats.map(statLabel).join(' + ')} +1 XP each
+          {fullTime
+            ? ` · ${workdaysSummary(job.workdays)} · ${slotLabel(job.slot ?? 'afternoon', lifeStage)}`
+            : ''}
+          {next ? ` · Next workday ${dayLabel(next)}` : ''}
         </span>
       </div>
-      <ChipPicker
-        label={`${nineToFive ? 'Workday' : 'Shift'} slot for ${job.title}`}
-        value={slot}
-        onChange={setSlot}
-        options={slotOptions(lifeStage)}
-      />
-      <div className="task-actions">
-        <button className="btn-primary btn-small" onClick={() => onScheduleShift(job, slot)}>{nineToFive ? 'Log workday' : 'Work a shift'}</button>
-        {onDelete && (
+      {!fullTime && (
+        <>
+          <ChipPicker
+            label={`${nineToFive ? 'Workday' : 'Shift'} slot for ${job.title}`}
+            value={slot}
+            onChange={setSlot}
+            options={slotOptions(lifeStage)}
+          />
+          <div className="task-actions">
+            <button className="btn-primary btn-small" onClick={() => onScheduleShift(job, slot)}>
+              {nineToFive ? 'Log workday' : 'Work a shift'}
+            </button>
+          </div>
+        </>
+      )}
+      {fullTime && (
+        <div className="job-exceptions">
+          <p className="hint">
+            Workdays are added for you. Book annual leave or a half day and that date adjusts itself —
+            completed workdays are never touched.
+          </p>
+          {exceptions.map((exception) => (
+            <div key={exception.id} className="exception-row">
+              <span>
+                ◆ {dayLabel(exception.date)} —{' '}
+                {exception.kind === 'annual-leave'
+                  ? 'Annual leave'
+                  : `Half day (${exception.half === 'morning' ? 'morning' : 'afternoon'} worked)`}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost btn-small delete-btn"
+                onClick={() => onRemoveException(job, exception)}
+                aria-label={`Remove exception on ${exception.date}`}
+              >
+                × Remove
+              </button>
+            </div>
+          ))}
+          <DatePicker label="Exception date" value={exceptionDate} onChange={setExceptionDate} required />
+          <ChipPicker
+            label="Exception"
+            value={exceptionKind}
+            onChange={setExceptionKind}
+            options={[
+              { value: 'annual-leave', label: 'Annual leave', sub: 'No workday that date' },
+              { value: 'half-day', label: 'Half day', sub: 'Half the day, half the pay' },
+            ]}
+          />
+          {exceptionKind === 'half-day' && (
+            <ChipPicker
+              label="Which half do you work?"
+              value={half}
+              onChange={setHalf}
+              options={[
+                { value: 'morning', label: slotLabel('morning', lifeStage) },
+                { value: 'afternoon', label: slotLabel('afternoon', lifeStage) },
+              ]}
+            />
+          )}
+          <button
+            type="button"
+            className="btn-primary btn-small"
+            onClick={() =>
+              onSetException(job.id, exceptionDate, {
+                kind: exceptionKind,
+                half: exceptionKind === 'half-day' ? half : undefined,
+              })
+            }
+          >
+            Book {exceptionKind === 'annual-leave' ? 'annual leave' : 'half day'}
+          </button>
+        </div>
+      )}
+      {onDelete && (
+        <div className="task-actions">
           <button
             className="btn-ghost btn-small delete-btn"
             onClick={() => onDelete(job)}
@@ -2154,65 +2565,152 @@ function JobRow(props: { job: Job; log: DayLog; lifeStage?: LifeStage; onSchedul
           >
             × Delete
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
 
-function AddJobForm(props: { onAdd: (i: { title: string; workplace: string; yenPerShift: number; stats: StatKey[] }) => void; lifeStage?: LifeStage }) {
-  const { onAdd, lifeStage } = props
+function AddJobForm(props: {
+  onAdd: (i: {
+    title: string
+    role: string
+    workplace: string
+    kind: JobKind
+    currency: string
+    yenPerShift: number
+    stats: StatKey[]
+    workdays?: number[]
+    slot?: Slot
+  }) => void
+  lifeStage?: LifeStage
+  presets: Presets
+}) {
+  const { onAdd, lifeStage, presets } = props
   const nineToFive = lifeStage === 'nine-to-five'
-  const [title, setTitle] = useState('')
-  const [workplace, setWorkplace] = useState('')
-  const [yen, setYen] = useState('500')
+  const [kind, setKind] = useState<JobKind>(nineToFive ? 'full-time' : 'part-time')
+  const [role, setRole] = useState(presets.roles[0] ?? '')
+  const [workplace, setWorkplace] = useState(presets.workplaces[0] ?? '')
+  const currencyOptions =
+    presets.currencies.length > 0 ? presets.currencies : [{ code: 'JPY', symbol: '¥' }]
+  const [currency, setCurrency] = useState(
+    currencyOptions.some((c) => c.code === 'GBP') ? 'GBP' : currencyOptions[0].code,
+  )
+  const [pay, setPay] = useState('500')
   const [stat, setStat] = useState<StatKey>('proficiency')
+  const [workdays, setWorkdays] = useState<number[]>([1, 2, 3, 4, 5])
+  const [slot, setSlot] = useState<Slot>('afternoon')
+  const symbol = currencyOptions.find((c) => c.code === currency)?.symbol ?? currency
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (!title.trim() || !workplace.trim()) return
-    const yenNum = Math.max(0, Math.floor(Number(yen) || 0))
-    onAdd({ title: title.trim(), workplace: workplace.trim(), yenPerShift: yenNum, stats: [stat] })
-    setTitle('')
+    if (!role.trim() || !workplace.trim()) return
+    const payNum = Math.max(0, Math.floor(Number(pay) || 0))
+    onAdd({
+      title: role.trim(),
+      role: role.trim(),
+      workplace: workplace.trim(),
+      kind,
+      currency,
+      yenPerShift: payNum,
+      stats: [stat],
+      workdays: kind === 'full-time' ? workdays : undefined,
+      slot: kind === 'full-time' ? slot : undefined,
+    })
+    setRole('')
     setWorkplace('')
   }
 
   return (
     <form className="form-card" onSubmit={submit}>
-      <h3>{nineToFive ? 'Add your work' : 'Add a part-time job'}</h3>
-      <label>
-        {nineToFive ? 'Role' : 'Job'}
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={nineToFive ? 'e.g. Software engineer' : 'e.g. Barista'}
-          required
-        />
-      </label>
-      <label>
-        Workplace
-        <input
-          value={workplace}
-          onChange={(e) => setWorkplace(e.target.value)}
-          placeholder={nineToFive ? 'e.g. The office / remote' : 'e.g. The café on the corner'}
-          required
-        />
-      </label>
+      <h3>{nineToFive ? 'Add your work' : 'Add a job'}</h3>
       <ChipPicker
-        label={nineToFive ? 'Pay per workday' : 'Yen per shift'}
-        value={yen}
-        onChange={setYen}
-        options={['0', '500', '1000', '2000', '5000'].map((amount) => ({
+        label="Job type"
+        value={kind}
+        onChange={setKind}
+        options={[
+          { value: 'full-time', label: 'Full-time', sub: 'Workdays added for you, Mon–Fri by default' },
+          { value: 'part-time', label: 'Part-time', sub: 'Schedule each shift by hand' },
+        ]}
+      />
+      <PresetPicker
+        label="Role"
+        values={presets.roles}
+        value={role}
+        onChange={setRole}
+        placeholder={nineToFive ? 'e.g. Software engineer' : 'e.g. Barista'}
+      />
+      <PresetPicker
+        label="Workplace"
+        values={presets.workplaces}
+        value={workplace}
+        onChange={setWorkplace}
+        placeholder={nineToFive ? 'e.g. The office / remote' : 'e.g. The café on the corner'}
+      />
+      <ChipPicker
+        label="Currency"
+        value={currency}
+        onChange={setCurrency}
+        options={currencyOptions.map((c) => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
+        hint={
+          presets.currencies.length === 0 ? (
+            <p className="picker-empty">No currency presets yet — add them in Settings → Presets.</p>
+          ) : undefined
+        }
+      />
+      <ChipPicker
+        label={kind === 'full-time' || nineToFive ? 'Pay per workday' : 'Pay per shift'}
+        value={pay}
+        onChange={setPay}
+        options={(currency === 'JPY' ? ['0', '500', '1000', '2000', '5000'] : ['0', '50', '100', '200', '500']).map((amount) => ({
           value: amount,
-          label: `¥${Number(amount).toLocaleString('en-GB')}`,
+          label: formatMoney(Number(amount), currency, presets),
         }))}
       />
       <label>
-        Exact amount (¥)
-        <input type="number" min="0" value={yen} onChange={(e) => setYen(e.target.value)} required />
+        Exact amount ({symbol})
+        <input type="number" min="0" value={pay} onChange={(e) => setPay(e.target.value)} required />
       </label>
+      {kind === 'full-time' && (
+        <>
+          <div className="picker-field">
+            <span className="picker-label">Workdays</span>
+            <div className="workday-row" role="group" aria-label="Full-time workdays">
+              {WEEKDAYS.map(([day, label]) => (
+                <button
+                  key={day}
+                  type="button"
+                  className={`workday-btn picker-workday ${workdays.includes(day) ? 'active' : ''}`}
+                  aria-pressed={workdays.includes(day)}
+                  onClick={() =>
+                    setWorkdays((current) =>
+                      current.includes(day)
+                        ? current.filter((d) => d !== day)
+                        : [...current, day].sort(),
+                    )
+                  }
+                >
+                  <span aria-hidden="true">{workdays.includes(day) ? '★ ' : '☆ '}</span>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="hint">
+              Annual leave and half days are booked per date on the job card once it exists.
+            </p>
+          </div>
+          <ChipPicker
+            label="Workday slot"
+            value={slot}
+            onChange={setSlot}
+            options={slotOptions(lifeStage)}
+          />
+        </>
+      )}
       <ChipPicker label="Trains" value={stat} onChange={setStat} options={statOptions()} />
-      <button className="btn-primary btn-block" type="submit">{nineToFive ? 'Add work' : 'Add job'}</button>
+      <button className="btn-primary btn-block" type="submit">
+        {kind === 'full-time' ? 'Add full-time job' : nineToFive ? 'Add work' : 'Add job'}
+      </button>
     </form>
   )
 }
@@ -2264,7 +2762,7 @@ function MementosTab(props: {
     setBladeNonce(bladeKey.current)
   }
   const locations = withDefaultLocations(state.locations)
-  const open = tasksAtLocation(state.tasks.filter((t) => !t.done), spotFilter)
+  const open = tasksAtLocation(state.tasks.filter((t) => !t.done && !isFutureAutoShift(t, todayISO())), spotFilter)
   const done = tasksAtLocation(state.tasks.filter((t) => t.done), spotFilter)
   const recurring = open.filter((t) => t.recurring && t.recurring !== 'none')
   const oneOff = open.filter((t) => !t.recurring || t.recurring === 'none')
@@ -2528,7 +3026,7 @@ function TaskRow(props: {
           {task.recurring && task.recurring !== 'none' ? ` · ${task.recurring}` : ''}
           {task.setting === 'outdoor' ? ' · Outdoors' : task.setting === 'indoor' ? ' · Indoors' : ''}
           {task.fusedFrom ? ' · Fused' : ''}
-          {task.yen ? ` · ${state.lifeStage === 'nine-to-five' ? 'pay ' : ''}¥${task.yen}` : ''}
+          {task.yen ? ` · ${state.lifeStage === 'nine-to-five' ? 'pay ' : ''}${formatMoney(task.yen, task.currency ?? 'JPY', state.presets)}` : ''}
           {locationName ? ` · 📍 ${locationName}` : ''}
         </span>
         {blocked && <span className="blocked-note">☂ Blocked today — it is raining. Indoor tasks earn +1 XP instead.</span>}
@@ -2739,7 +3237,7 @@ function StatsTab(props: {
   const open = state.downtime.filter((d) => !d.done)
   const done = state.downtime.filter((d) => d.done)
   const seasonNumber = (state.seasonsCompleted ?? 0) + 1
-  const yen = state.yen ?? 0
+  const balances = payBalances(state)
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -2754,7 +3252,11 @@ function StatsTab(props: {
       <p className="hint">10 XP per rank, up to Rank 5. Normal tasks give +1 XP, hard tasks +2. Rainy indoor tasks +1.</p>
       <div className="season-banner">
         <strong>Season {seasonNumber}</strong> — {SEASON_INFO[seasonForDate(todayISO())].blurb}
-        {yen > 0 && <span className="yen-badge"><NumberTicker value={yen} prefix="¥" /></span>}
+        {balances.map((b) => (
+          <span key={b.code} className="yen-badge">
+            {b.code === 'JPY' ? <NumberTicker value={b.amount} prefix="¥" /> : formatMoney(b.amount, b.code, state.presets)}
+          </span>
+        ))}
       </div>
       {STATS.map((s) => {
         const xp = state.xp[s.key]
@@ -3122,9 +3624,10 @@ function CalendarTab(props: {
   onAddEvent: (d: { title: string; date: string; note?: string }) => void
   onDeleteDeadline: (d: Deadline) => void
   onDeleteEvent: (e: PlannedEvent) => void
+  onSetJobException: (jobId: string, date: string, exception: Omit<JobException, 'id' | 'date'> | null) => void
   onGoToStats: () => void
 }) {
-  const { state, selectedDay, onSelect, onWeather, onAddDeadline, onAddEvent, onDeleteDeadline, onDeleteEvent, onGoToStats } = props
+  const { state, selectedDay, onSelect, onWeather, onAddDeadline, onAddEvent, onDeleteDeadline, onDeleteEvent, onSetJobException, onGoToStats } = props
   const [view, setView] = useState(() => {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() }
@@ -3262,6 +3765,55 @@ function CalendarTab(props: {
         {dayEvents.length > 0 && (
           <p className="event-line">✦ Event today: {dayEvents.map((e) => e.title).join(', ')}</p>
         )}
+        {(state.jobs ?? [])
+          .filter((j) => j.kind === 'full-time')
+          .map((job) => {
+            const exception = (job.exceptions ?? []).find((e) => e.date === selectedDay)
+            return (
+              <div key={job.id} className="job-exception-day">
+                <p className="hint">
+                  {job.role ?? job.title} at {job.workplace}:{' '}
+                  {exception
+                    ? exception.kind === 'annual-leave'
+                      ? 'annual leave this day.'
+                      : `half day (${exception.half === 'morning' ? 'morning' : 'afternoon'} worked).`
+                    : 'normal workday if it falls on your workdays.'}
+                </p>
+                <div className="exception-actions">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-small"
+                    onClick={() => onSetJobException(job.id, selectedDay, { kind: 'annual-leave' })}
+                  >
+                    Annual leave
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-small"
+                    onClick={() => onSetJobException(job.id, selectedDay, { kind: 'half-day', half: 'morning' })}
+                  >
+                    Half day — morning
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-small"
+                    onClick={() => onSetJobException(job.id, selectedDay, { kind: 'half-day', half: 'afternoon' })}
+                  >
+                    Half day — afternoon
+                  </button>
+                  {exception && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-small"
+                      onClick={() => onSetJobException(job.id, selectedDay, null)}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
         {plannedUndone.length > 0 && (
           <>
             <p className="hint">Planned but not done:</p>
@@ -3419,7 +3971,7 @@ function VelvetTab(props: {
     const day = Number(todayISO().slice(-2))
     return VELVET_TIPS[day % VELVET_TIPS.length]
   }, [])
-  const fuseable = state.tasks.filter((t) => !t.done)
+  const fuseable = state.tasks.filter((t) => !t.done && !t.autoJobShift)
   const first = fuseable.find((t) => t.id === firstId)
   const second = fuseable.find((t) => t.id === secondId)
   const suggestedName =
@@ -3560,7 +4112,7 @@ function HideoutTab(props: {
   onSeen: (c: Confidant) => void
 }) {
   const { state, today, onAddTaskWith, onSeen } = props
-  const yen = state.yen ?? 0
+  const balances = payBalances(state)
   const rows = state.confidants
     .map((c) => {
       const days = daysSinceLastSeen(c, today)
@@ -3593,7 +4145,20 @@ function HideoutTab(props: {
             ? `${needsAttention} ${needsAttention === 1 ? 'person needs' : 'people need'} a reach-out. `
             : 'Nobody is waiting on you. '}
           {closeToRank > 0 ? `${closeToRank} close to ranking up.` : ''}
-          {yen > 0 ? <> <OdometerCounter value={yen} prefix="¥" /> in the pocket.</> : ''}
+          {balances.length > 0 ? (
+            <>
+              {' '}
+              {balances.map((b, i) => (
+                <span key={b.code}>
+                  {i > 0 ? ' · ' : ''}
+                  {b.code === 'JPY' ? <OdometerCounter value={b.amount} prefix="¥" /> : formatMoney(b.amount, b.code, state.presets)}
+                </span>
+              ))}{' '}
+              in the pocket.
+            </>
+          ) : (
+            ''
+          )}
         </p>
         {suggestion && (
           <p className="hint">

@@ -5,7 +5,17 @@ import {
   applyConfidantPointsWithGates,
   arcanaStat,
   buildCompendium,
+  addPresetValue,
   clampStep,
+  creditPay,
+  ensureFullTimeShifts,
+  formatMoney,
+  fullTimeShiftFor,
+  isFutureAutoShift,
+  jobCurrency,
+  nextShiftDate,
+  normalizePresets,
+  payBalances,
   captureConfidantDelete,
   captureTargetDelete,
   captureTaskDelete,
@@ -54,7 +64,7 @@ import {
   xpByDay,
   xpToNextRank,
 } from './logic'
-import type { AppState, Confidant, DayLog, Task } from './types'
+import type { AppState, Confidant, DayLog, Job, Task } from './types'
 import { emptyState } from './types'
 
 const baseXp = { knowledge: 0, guts: 0, charm: 0, kindness: 0, proficiency: 0 } as const
@@ -761,5 +771,160 @@ describe('picker helpers', () => {
     expect(clampStep(10, 2, 10, 1)).toBe(10)
     expect(clampStep(2, 2, 10, -1)).toBe(2)
     expect(clampStep(3, 2, 5, -1)).toBe(2)
+  })
+})
+
+describe('presets and currencies', () => {
+  it('seeds currencies and empty lists for old saves', () => {
+    const presets = normalizePresets(undefined)
+    expect(presets.workplaces).toEqual([])
+    expect(presets.roles).toEqual([])
+    expect(presets.currencies.map((c) => c.code)).toEqual(['GBP', 'USD', 'EUR', 'JPY'])
+  })
+
+  it('trims, dedupes and drops malformed preset entries', () => {
+    const presets = normalizePresets({
+      workplaces: [' Office ', 'office', '', 42, 'Remote'],
+      roles: ['Engineer', 'engineer'],
+      currencies: [
+        { code: 'gbp', symbol: '£' },
+        { code: 'GBP', symbol: '£' },
+        { code: 'XX', symbol: 'x' },
+        { code: 'CHF', symbol: 'CHF ' },
+        'nope',
+      ],
+    })
+    expect(presets.workplaces).toEqual(['Office', 'Remote'])
+    expect(presets.roles).toEqual(['Engineer'])
+    expect(presets.currencies).toEqual([
+      { code: 'GBP', symbol: '£' },
+      { code: 'CHF', symbol: 'CHF' },
+    ])
+    // An explicitly emptied currency list stays empty.
+    expect(normalizePresets({ workplaces: [], roles: [], currencies: [] }).currencies).toEqual([])
+  })
+
+  it('adds preset values once, case-insensitively', () => {
+    expect(addPresetValue(['Office'], ' Remote ')).toEqual(['Office', 'Remote'])
+    expect(addPresetValue(['Office'], 'office')).toEqual(['Office'])
+    expect(addPresetValue(['Office'], '  ')).toEqual(['Office'])
+  })
+
+  it('formats money with the preset symbol and defaults old jobs to yen', () => {
+    expect(formatMoney(500, 'GBP')).toBe('£500')
+    expect(formatMoney(5000, 'JPY')).toBe('¥5,000')
+    expect(formatMoney(500, 'CHF')).toBe('CHF 500')
+    expect(jobCurrency({})).toBe('JPY')
+    expect(jobCurrency({ currency: 'gbp' })).toBe('GBP')
+  })
+
+  it('keeps balances per currency and never sums across them', () => {
+    const credited = creditPay({ yen: 1000, balances: { GBP: 50 } }, 200, 'GBP')
+    expect(credited).toEqual({ yen: 1000, balances: { GBP: 250 } })
+    expect(creditPay({ yen: 1000, balances: {} }, 500, 'JPY')).toEqual({ yen: 1500, balances: {} })
+    expect(payBalances({ yen: 1000, balances: { GBP: 250, EUR: 0 } })).toEqual([
+      { code: 'JPY', amount: 1000 },
+      { code: 'GBP', amount: 250 },
+    ])
+  })
+})
+
+describe('full-time jobs', () => {
+  const job: Job = {
+    id: 'job-ft',
+    title: 'Software engineer',
+    role: 'Software engineer',
+    workplace: 'Office',
+    kind: 'full-time',
+    currency: 'GBP',
+    yenPerShift: 200,
+    stats: ['proficiency'],
+    workdays: [1, 2, 3, 4, 5],
+    slot: 'afternoon',
+    exceptions: [],
+    createdAt: '2026-12-01T00:00:00.000Z',
+  }
+  // 2026-12-14 is a Monday; 2026-12-12/13 are the weekend.
+  const monday = '2026-12-14'
+
+  it('schedules Mon–Fri afternoons by default, nothing at weekends', () => {
+    expect(fullTimeShiftFor(job, monday)).toEqual({ slot: 'afternoon', pay: 200 })
+    expect(fullTimeShiftFor(job, '2026-12-12')).toBeNull()
+    expect(fullTimeShiftFor({ ...job, kind: 'part-time' }, monday)).toBeNull()
+  })
+
+  it('annual leave removes the day; a half day moves it and halves pay', () => {
+    const leave = { ...job, exceptions: [{ id: 'e1', date: monday, kind: 'annual-leave' as const }] }
+    expect(fullTimeShiftFor(leave, monday)).toBeNull()
+    const half = {
+      ...job,
+      exceptions: [{ id: 'e2', date: monday, kind: 'half-day' as const, half: 'morning' as const }],
+    }
+    expect(fullTimeShiftFor(half, monday)).toEqual({ slot: 'morning', pay: 100 })
+  })
+
+  it('auto-creates a rolling window of shifts and is idempotent', () => {
+    const state: AppState = { ...emptyState(), jobs: [job] }
+    const once = ensureFullTimeShifts(state, monday)
+    const shifts = once.tasks.filter((t) => t.autoJobShift)
+    expect(shifts.length).toBe(20) // 4 weeks of Mon–Fri
+    expect(shifts[0]).toMatchObject({ date: monday, slot: 'afternoon', yen: 200, currency: 'GBP' })
+    expect(once.days[monday].slots.afternoon).toBe(shifts[0].id)
+    expect(nextShiftDate(once, job.id, monday)).toBe(monday)
+    // Second run changes nothing — same object back.
+    expect(ensureFullTimeShifts(once, monday)).toBe(once)
+    expect(isFutureAutoShift(shifts[1], monday)).toBe(true)
+    expect(isFutureAutoShift(shifts[0], monday)).toBe(false)
+  })
+
+  it('exceptions remove/move uncompleted shifts but never completed ones', () => {
+    const state: AppState = { ...emptyState(), jobs: [job] }
+    const withShifts = ensureFullTimeShifts(state, monday)
+    const leaveJob = { ...job, exceptions: [{ id: 'e1', date: monday, kind: 'annual-leave' as const }] }
+    const onLeave = ensureFullTimeShifts({ ...withShifts, jobs: [leaveJob] }, monday)
+    expect(onLeave.tasks.some((t) => t.autoJobShift && t.date === monday)).toBe(false)
+    expect(onLeave.days[monday].slots.afternoon).toBeUndefined()
+
+    const halfJob = {
+      ...job,
+      exceptions: [{ id: 'e2', date: monday, kind: 'half-day' as const, half: 'morning' as const }],
+    }
+    const half = ensureFullTimeShifts({ ...withShifts, jobs: [halfJob] }, monday)
+    const moved = half.tasks.find((t) => t.autoJobShift && t.date === monday)
+    expect(moved).toMatchObject({ slot: 'morning', yen: 100 })
+    expect(half.days[monday].slots.morning).toBe(moved?.id)
+    expect(half.days[monday].slots.afternoon).toBeUndefined()
+
+    // A completed shift survives an annual-leave exception untouched.
+    const completed: AppState = {
+      ...withShifts,
+      jobs: [leaveJob],
+      tasks: withShifts.tasks.map((t) =>
+        t.autoJobShift && t.date === monday ? { ...t, done: true, doneDate: monday } : t,
+      ),
+    }
+    const after = ensureFullTimeShifts(completed, monday)
+    expect(after.tasks.some((t) => t.autoJobShift && t.date === monday && t.done)).toBe(true)
+  })
+
+  it('never steals a slot another task already holds', () => {
+    const occupant: Task = {
+      id: 'occupant',
+      title: 'Dentist',
+      stats: ['guts'],
+      difficulty: 'normal',
+      slot: 'afternoon',
+      date: monday,
+      done: false,
+    }
+    const state: AppState = {
+      ...emptyState(),
+      jobs: [job],
+      tasks: [occupant],
+      days: { [monday]: { date: monday, slots: { afternoon: 'occupant' }, completed: [] } },
+    }
+    const out = ensureFullTimeShifts(state, monday)
+    expect(out.days[monday].slots.afternoon).toBe('occupant')
+    expect(out.tasks.some((t) => t.autoJobShift && t.date === monday)).toBe(true)
   })
 })

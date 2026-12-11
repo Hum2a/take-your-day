@@ -7,7 +7,7 @@
 // If the API is unreachable, everything keeps working locally and the UI says so.
 // Nothing here throws when offline — a failed sync is a status, not an error.
 
-import { isLifeStage, normalizeWorkdays } from './logic'
+import { isLifeStage, normalizePresets, normalizeWorkdays } from './logic'
 import { DEFAULT_LOCATIONS, DEFAULT_WORKDAYS, emptyState, type AppState, type Confidant, type Task } from './types'
 
 const STORAGE_KEY = 'take-your-day:v1'
@@ -30,11 +30,22 @@ export const API_URL = resolveApiBase(
 )
 
 export function normalizeState(state: AppState): AppState {
+  const balances: Record<string, number> = {}
+  if (state.balances && typeof state.balances === 'object' && !Array.isArray(state.balances)) {
+    for (const [code, amount] of Object.entries(state.balances)) {
+      const clean = code.trim().toUpperCase()
+      if (/^[A-Z]{3}$/.test(clean) && typeof amount === 'number' && Number.isFinite(amount) && amount !== 0) {
+        balances[clean] = amount
+      }
+    }
+  }
   return {
     ...emptyState(),
     ...state,
     lifeStage: isLifeStage(state.lifeStage) ? state.lifeStage : undefined,
     workdays: normalizeWorkdays(state.workdays),
+    presets: normalizePresets(state.presets),
+    balances,
   }
 }
 
@@ -152,6 +163,9 @@ export function hasUserData(state: AppState): boolean {
     customLocation ||
     xpAny ||
     !!state.lifeStage ||
+    (state.presets?.workplaces.length ?? 0) > 0 ||
+    (state.presets?.roles.length ?? 0) > 0 ||
+    Object.keys(state.balances ?? {}).length > 0 ||
     JSON.stringify(normalizeWorkdays(state.workdays)) !== JSON.stringify(DEFAULT_WORKDAYS)
   )
 }
