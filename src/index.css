@@ -180,6 +180,14 @@ section { margin-bottom: 1rem; position: relative; }
 .auth-actions { display: flex; flex-direction: column; gap: 0.5rem; }
 .auth-actions .btn-primary, .auth-actions .btn-ghost { width: 100%; }
 
+/* Sound toggle in the header — same pill language as the sync badge. */
+.sound-btn {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 0.3rem 0.5rem; border: 1px solid #555; border-radius: 999px; white-space: nowrap;
+  transform: skewX(-8deg); background: transparent; color: #fff; cursor: pointer; font-family: inherit;
+}
+.sound-btn[aria-pressed="false"] { color: #999; border-color: #444; }
+
 /* Microtype rail under the header — repeating tiny copy, slow scroll. */
 .microtype-rail {
   background: var(--red);
@@ -1021,6 +1029,7 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 
 /* Footer: import sits next to export. */
 .app-footer { display: flex; gap: 0.5rem 1.5rem; justify-content: center; flex-wrap: wrap; }
+.version-line { flex-basis: 100%; text-align: center; margin: 0; color: var(--muted); font-size: 0.85rem; }
 .import-btn {
   background: transparent; border: none; text-decoration: underline;
   color: var(--muted); min-height: 44px; cursor: pointer; font: inherit;

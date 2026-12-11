@@ -5,9 +5,10 @@
 // weather + deadlines on the calendar, Tomorrow planner, free actions,
 // plus the later tier: part-time jobs (yen), seasons & events, Confidant
 // dimming, Compendium, Hideout, All-Out Attack, local spots, New Game+.
-// All UI is original — no Atlus assets. State lives in localStorage; the
-// Hono API (see server/) is an optional sync target, never a requirement.
-// See README.md and ~/workspace/persona-habit-tracker-plan.md.
+// All UI is original — no Atlus assets. Sounds are original WebAudio
+// synth (src/lib/sound.ts) — no audio files, no Atlus audio. State lives
+// in localStorage; the Hono API (see server/) is an optional sync target,
+// never a requirement. See README.md and ~/workspace/persona-habit-tracker-plan.md.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -72,6 +73,8 @@ import {
   type AuthUser,
   type SyncStatus,
 } from './lib/store'
+import { loadSoundEnabled, playSound, saveSoundEnabled, sound } from './lib/sound'
+import { APP_VERSION, CURRENT_THEME } from './lib/themes'
 import {
   addDaysISO,
   daysUntil,
@@ -201,7 +204,7 @@ export default function App() {
 
   function requestTab(next: Tab, opts?: { keepPreset?: boolean }) {
     if (next === tab) return
-    // Leaving a tab discards any pending add-task preset (a slot tap is
+    // Leaving a tab discards any pending add-task form preset (a slot tap is
     // for the form on Today, not for later).
     if (!opts?.keepPreset) setTaskFormPreset(null)
     // A tap mid-wipe queues the next tab instead of being ignored.
@@ -209,6 +212,8 @@ export default function App() {
       pendingTab.current = next
       return
     }
+    // One blip per actual tab change — queued taps play when they execute.
+    playSound('menuBlip')
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setTab(next)
       setDisplayTab(next)
@@ -296,6 +301,18 @@ export default function App() {
     const el = document.getElementById(`task-${lastAddedTaskId}`)
     el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [lastAddedTaskId])
+
+  // Original synthesized sounds (src/lib/sound.ts): on by default, kept in
+  // its own localStorage key so the toggle never touches the synced state.
+  const [soundOn, setSoundOn] = useState<boolean>(() => loadSoundEnabled())
+
+  function toggleSound() {
+    const next = !soundOn
+    setSoundOn(next)
+    sound.setEnabled(next)
+    saveSoundEnabled(next)
+    if (next) playSound('menuBlip')
+  }
   const [rankUps, setRankUps] = useState<{ key: StatKey; rank: number }[]>([])
   const [confidantRankUp, setConfidantRankUp] = useState<Confidant | null>(null)
   const [memoryText, setMemoryText] = useState('')
@@ -611,6 +628,13 @@ export default function App() {
       .map(([k, v]) => `+${v} ${statLabel(k as StatKey)} XP`)
       .join(' · ')
     if (xpText) pushToast(xpText)
+    // Sounds: the completion chime first, then the fanfare if anything
+    // ranked up, the slam if the day is an All-Out Attack, or a low buzz
+    // if a Confidant is gate-blocked. One sting per moment — restrained.
+    playSound('complete')
+    if (ups.length > 0 || rankedConfidant || floorJustCleared !== null) playSound('rankUp', 0.2)
+    if (blocked) playSound('error', 0.2)
+    if (aoa) playSound('allOutAttack', 0.45)
   }
 
   function addTask(
@@ -721,6 +745,7 @@ export default function App() {
       lastSeasonStart: today,
     }))
     setNewSeason(nextSeason)
+    playSound('rankUp')
   }
 
   function addConfidant(input: { name: string; arcana: string; colour: string; note: string; gates?: StatGate[] }) {
@@ -800,7 +825,10 @@ export default function App() {
       cleared = { ...target, status: 'cleared', clearedDate: today }
     }
     setState((s) => ({ ...s, targetSteps: nextSteps, targets: nextTargets, xp: nextXp }))
-    if (cleared) setClearedTarget(cleared)
+    if (cleared) {
+      setClearedTarget(cleared)
+      playSound('callingCard')
+    }
   }
 
   function addDowntime(input: { title: string; kind: DowntimeKind; stat: StatKey }) {
@@ -819,7 +847,10 @@ export default function App() {
       downtime: s.downtime.map((d) => (d.id === item.id ? { ...d, done: true, doneDate: today } : d)),
     }))
     if (ups.length > 0) setRankUps(ups)
+    if (ups.length > 0) setRankUps(ups)
     pushToast(`+1 ${statLabel(item.stat)} XP`)
+    playSound('complete')
+    if (ups.length > 0) playSound('rankUp', 0.2)
   }
 
   function uncompleteTask(task: Task) {
@@ -834,6 +865,7 @@ export default function App() {
         [today]: { ...todaysLog, completed: todaysLog.completed.filter((id) => id !== task.id) },
       },
     }))
+    playSound('back')
   }
 
   async function submitMagicLink(event: { preventDefault(): void }) {
@@ -1033,6 +1065,15 @@ export default function App() {
         >
           ?
         </button>
+        <button
+          className="sound-btn"
+          onClick={toggleSound}
+          aria-pressed={soundOn}
+          aria-label={soundOn ? 'Turn sound off' : 'Turn sound on'}
+          title={soundOn ? 'Sound on — tap to mute' : 'Sound off — tap to unmute'}
+        >
+          {soundOn ? '♪ Sound' : '♪ Muted'}
+        </button>
         {session && pushEnabled && lastPushOk === false ? (
           <button
             className="sync-badge sync-push-failed"
@@ -1193,7 +1234,14 @@ export default function App() {
           />
         )}
         {displayTab === 'velvet' && (
-          <VelvetTab state={state} onFuse={addTask} onSummon={summonRoutine} />
+          <VelvetTab
+            state={state}
+            onFuse={(i) => {
+              addTask(i)
+              if (i.fusedFrom && i.fusedFrom.length > 0) playSound('fusion')
+            }}
+            onSummon={summonRoutine}
+          />
         )}
         {displayTab === 'hideout' && (
           <HideoutTab
@@ -1220,6 +1268,9 @@ export default function App() {
             }}
           />
         </label>
+        <p className="version-line">
+          Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
+        </p>
       </footer>
 
       {showOnboarding && <Onboarding onSampleDay={handleSampleDay} onStartEmpty={dismissOnboarding} />}

@@ -6,7 +6,25 @@
 A Persona 5-*inspired* habit tracker — your real life, run like a Persona day.
 Three time slots a day, five social stats, Confidants with Arcana and ranks,
 and Mementos requests. All UI is original (red/black, slanted panels,
-starbursts); **no Atlus assets, audio, or ripped images are used anywhere**.
+starbursts). The one exception: the app icon, favicon and link-preview image
+use the real Phantom Thieves logo, at the owner's explicit request for this
+personal project — see `src/lib/themes.ts`.
+
+## Version
+
+The app is **v0.0.1** while it is still being built. It becomes **v0.1.0** once
+the decided feature set is complete, then follows semver (patch for fixes,
+minor for features). The version lives in `version` in `package.json` and in
+`APP_VERSION` in `src/lib/themes.ts` — keep the two in sync — and is shown in
+the footer as "Take Your Day v0.0.1 · Persona 5 theme". The Worker's
+`/api/health` version string is separate infra and is not this number.
+
+## Themes
+
+The current look is formally the **Persona 5 theme** (see `src/lib/themes.ts`:
+registry, `CURRENT_THEME_ID`, footer label). Two more themes are planned
+later — Persona 3 (deep blue, moon) and Persona 4 (yellow, TV) — as new
+registry entries with their own token sets, not a rewrite.
 
 Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
@@ -90,7 +108,7 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 ## Phone / PWA — portrait first
 
 - Layout is a phone column: **max-width 430px, centred** on desktop, full-bleed on a phone. Big (44px+) touch targets, safe-area insets for notches.
-- `public/manifest.webmanifest` — name "Take Your Day", `display: standalone`, `orientation: portrait`, red/black theme colour, original starburst icons (`public/icons/icon.svg`, `icon-192.png`, `icon-512.png`).
+- `public/manifest.webmanifest` — name "Take Your Day", `display: standalone`, `orientation: portrait`, black theme colour, Phantom Thieves logo icons (`public/icons/icon-192.png`, `icon-512.png`, maskable variants, `apple-touch-icon.png`) plus `favicon.ico` / `favicon.svg` and `og-image.png` for link previews.
 - `public/sw.js` — service worker caching the app shell for offline use. It is registered only in production builds. Requests whose path starts with `/api/` are not intercepted and are not written into the cache, including cross-origin calls to the Worker.
 - **Install on Android:** open the deployed site in Chrome → ⋮ menu → "Add to Home screen" / "Install app". It opens full-screen, portrait, like a native app.
 - **Not verified on a real phone here** — the portrait CSS and manifest were checked by inspection and by serving the production build, not by installing on a device. Install it and check the layout before trusting it.
