@@ -75,6 +75,31 @@ absent on pre-trophies saves, which is the silent-backfill signal
 After backfill, newly earned trophies celebrate once in App (toast +
 confetti + fanfare). Rest days pause chains, never reset them.
 
+## Calling Card export + sound packs
+
+`src/lib/calling-card.ts` renders a Calling Card target to a 1080×1350
+PNG on a canvas in the active theme (original drawn marks only — P5
+starburst, P3 crescent, P4 TV screen; never Atlus art in exports) and
+hands it to the Web Share API with a file where supported, else a
+download. Generated on-device, never uploaded. Pure layout/text
+helpers (`wrapCardTitle`, `cardStatusLine`, `cardFileName`) are tested
+in `src/lib/calling-card.test.ts`; drawing/share failures return a
+result the App toasts honestly (`cancelled` = share sheet dismissed,
+no toast). Share buttons live on target cards in Mementos and in the
+cleared-target celebration.
+
+Sound packs live in `src/lib/sound.ts`: the eight motifs are pure data
+(`baseSoundEvents` = the Persona 5 reference, which must stay exactly
+as it is) and Persona 3 / Persona 4 are pure voicing transforms
+(`voiceEvents`: pitch/time/duration/gain/attack scaling, wave remap,
+P3 echo taps, every sound still under a second). The choice (Auto =
+follow theme, the default, or a fixed pack) persists in localStorage
+`take-your-day:sound-pack`, never in the synced AppState; the App syncs
+the theme into the engine (`sound.setThemeId`) so Auto follows it, and
+Settings → Sound has the picker plus per-pack preview taps
+(`playSound(name, delay, packOverride)`). The master sound toggle
+(`take-your-day:sound`) mutes previews too. No audio files, ever.
+
 ## Version
 
 The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · <active theme> theme". Do not touch the Worker's `/api/health` version string — that is infra.
