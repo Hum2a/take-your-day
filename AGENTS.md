@@ -56,6 +56,25 @@ minute after local midnight, are tap-dismissible, and preview via
 `?egg=midnight|darkhour|phantom` (seasonal via
 `?season=christmas|new-year`) without marking the night as shown.
 
+## Weekly review + trophies
+
+`src/lib/review.ts` is pure aggregation over AppState (no React/storage);
+rendering is `src/components/Review.tsx`, both surfaces in Stats (with
+the numbers they summarise), plus a dismissible Sunday prompt on Today
+(dismissal in localStorage `take-your-day:sunday-review`). The review
+covers the last 7 days vs the previous 7: completions, XP by stat
+(same pricing as `xpByDay`), Confidants seen, Calling Cards, shifts and
+per-currency earnings (never converted/summed), best day, All-Out
+Attacks, fusions. `AppState.moments` records dated celebrations that
+history cannot reconstruct (Confidant rank-ups, fusions, Calling Cards
+sent, All-Out Attacks, midnight eggs) from this batch onward — older
+rank-ups are not invented. Trophies (22, celebration-only, conditions
+always visible) persist in synced `AppState.trophies` (id -> ISO date);
+absent on pre-trophies saves, which is the silent-backfill signal
+(`normalizeTrophies` preserves the absence; do not default it to `{}`).
+After backfill, newly earned trophies celebrate once in App (toast +
+confetti + fanfare). Rest days pause chains, never reset them.
+
 ## Version
 
 The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · <active theme> theme". Do not touch the Worker's `/api/health` version string — that is infra.
