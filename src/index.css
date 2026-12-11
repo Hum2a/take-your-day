@@ -319,11 +319,12 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 .spot-add input { flex: 1; }
 .spot-add select { width: auto; }
 .confidant-card.stale { opacity: 0.6; filter: grayscale(0.6); }
-/* Redacted-style tape across a stale Confidant card. */
+/* Redacted-style tape across a stale Confidant card. Kept inside the
+ * card edge (right: 0) — it used to be clipped by overflow: hidden. */
 .confidant-card.stale::before {
   content: "IT'S BEEN A WHILE";
   position: absolute;
-  top: 0.5rem; right: -0.4rem;
+  top: 0.5rem; right: 0;
   background: var(--black); color: #fff;
   font-size: 0.6rem; font-weight: 900; letter-spacing: 0.08em;
   padding: 0.15rem 0.5rem;
@@ -401,7 +402,7 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 .task-row.done { opacity: 0.65; }
 .task-row.done strong { text-decoration: line-through; }
 .task-main { flex: 1; display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
-.task-meta { color: var(--muted); font-size: 0.85rem; }
+.task-meta { color: #4f4c55; font-size: 0.9rem; }
 
 .form-row { display: flex; gap: 0.75rem; }
 .form-row label { flex: 1; }
@@ -980,3 +981,92 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
     animation: none !important;
   }
 }
+
+/* ---------------- Usability refinement ---------------- */
+
+/* Stacked action buttons on a task row (Done / Slot / Delete). */
+.task-actions { display: flex; flex-direction: column; gap: 0.35rem; flex: 0 0 auto; }
+.btn-small { min-height: 44px; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.delete-btn { color: var(--red-dark); }
+
+/* Per-slot add: an empty slot is a button, not a dead end. */
+.slot-empty-btn {
+  width: 100%; min-height: 44px;
+  background: transparent; border: 2px dashed var(--line); color: var(--ink);
+  font-weight: 700; cursor: pointer; margin: 0.25rem 0;
+}
+.slot-empty-btn:active { border-color: var(--red); color: var(--red); }
+
+/* Header "?" reopens the onboarding tour. */
+.help-btn {
+  width: 44px; height: 44px; flex: 0 0 auto;
+  background: var(--card); border: 2px solid var(--ink); color: var(--ink);
+  font-size: 1.2rem; font-weight: 900; cursor: pointer;
+}
+
+/* Sync badge that failed its last push — a retry button, not a lie. */
+.sync-push-failed { background: var(--red); color: #fff; border-color: var(--ink); cursor: pointer; }
+.btn-inline { display: inline-block; min-height: 44px; padding: 0.2rem 0.6rem; }
+
+/* Footer: import sits next to export. */
+.app-footer { display: flex; gap: 0.5rem 1.5rem; justify-content: center; flex-wrap: wrap; }
+.import-btn {
+  background: transparent; border: none; text-decoration: underline;
+  color: var(--muted); min-height: 44px; cursor: pointer; font: inherit;
+}
+
+/* Toasts: black slanted cards, above the tab bar, safe-area aware. */
+.toast-stack {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  z-index: 60; width: min(92vw, 400px);
+  display: flex; flex-direction: column; gap: 0.4rem; pointer-events: none;
+}
+.toast {
+  background: var(--black); color: #fff;
+  border: 2px solid var(--red); box-shadow: 4px 4px 0 rgba(13, 13, 15, 0.9);
+  padding: 0.6rem 0.8rem; font-weight: 700; font-size: 0.95rem;
+  transform: skewX(-2deg); animation: toast-in 0.25s ease-out;
+  display: flex; gap: 0.5rem; align-items: center;
+}
+.toast-star { color: var(--gold); }
+@keyframes toast-in {
+  from { opacity: 0; transform: skewX(-2deg) translateY(8px); }
+  to { opacity: 1; transform: skewX(-2deg) translateY(0); }
+}
+
+/* Onboarding tour. */
+.onboarding-card { text-align: left; }
+.onboarding-kicker { font-size: 0.85rem; font-weight: 900; letter-spacing: 0.08em; color: var(--red); text-transform: uppercase; margin: 0; }
+.onboarding-title { font-size: 1.4rem; font-weight: 900; letter-spacing: 0.02em; margin: 0.25rem 0 0.5rem; }
+.onboarding-dots { display: flex; gap: 0.4rem; justify-content: center; margin: 0.75rem 0; }
+.onboarding-dots span { width: 10px; height: 10px; background: var(--line); transform: rotate(45deg); }
+.onboarding-dots span.active { background: var(--red); }
+
+/* Calendar legend + Today button. */
+.cal-legend { font-size: 0.85rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; margin: 0.4rem 0 0.75rem; }
+.cal-today-btn { display: block; margin: 0 0 0.5rem auto; }
+.deadline-overdue { border-color: var(--red); }
+
+/* Local spots: custom spots carry a small delete. */
+.spot-chip-wrap { display: inline-flex; align-items: center; }
+.spot-delete {
+  background: transparent; border: none; color: var(--red-dark);
+  font-size: 1rem; font-weight: 900; min-width: 44px; min-height: 44px; cursor: pointer;
+}
+
+/* Confidant colour swatches + gate preview + card actions. */
+.swatch-row { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; margin-top: 0.3rem; }
+.swatch { width: 44px; height: 44px; border: 2px solid var(--ink); cursor: pointer; padding: 0; }
+.swatch.selected { outline: 3px solid var(--gold); outline-offset: 2px; }
+.swatch-row input[type="color"] { width: 44px; height: 44px; padding: 0; border: 2px solid var(--ink); background: var(--card); cursor: pointer; }
+.gate-preview { font-weight: 700; color: var(--ink); margin: 0.25rem 0 0.5rem; }
+.confidant-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
+
+/* Quick-add row on the add-task form. */
+.quick-add-row { display: flex; gap: 0.5rem; }
+.quick-add-row .btn-primary { flex: 1; }
+
+/* Overlays: a visible focus ring for keyboard users. */
+.overlay .btn-primary:focus-visible,
+.overlay .btn-ghost:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }

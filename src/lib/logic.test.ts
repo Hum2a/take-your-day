@@ -7,6 +7,14 @@ import {
   confidantAbilities,
   confidantPointsFor,
   daysSinceLastSeen,
+  deleteConfidantFromState,
+  deleteDeadlineFromState,
+  deleteDowntimeFromState,
+  deleteEventFromState,
+  deleteJobFromState,
+  deleteLocationFromState,
+  deleteTargetFromState,
+  deleteTaskFromState,
   floorsCleared,
   hasRainBonus,
   isAllOutAttack,
@@ -16,6 +24,7 @@ import {
   newGamePlusXp,
   rankUpsFromXp,
   rolloverRecurring,
+  sampleDay,
   seasonForDate,
   statRank,
   targetIsComplete,
@@ -26,7 +35,8 @@ import {
   withDefaultLocations,
   xpToNextRank,
 } from './logic'
-import type { Confidant, DayLog, Task } from './types'
+import type { AppState, Confidant, DayLog, Task } from './types'
+import { emptyState } from './types'
 
 const baseXp = { knowledge: 0, guts: 0, charm: 0, kindness: 0, proficiency: 0 } as const
 
@@ -365,5 +375,88 @@ describe('later tier: planned events', () => {
     expect(withDefaultLocations([]).map((l) => l.name)).toContain('Library')
     const custom = [{ id: 'x', name: 'Beach', icon: '🏖', blurb: '' }]
     expect(withDefaultLocations(custom)).toEqual(custom)
+  })
+})
+
+describe('usability: sample day', () => {
+  it('seeds three tasks, one per slot, plus one sample Confidant', () => {
+    const { tasks, confidants } = sampleDay('2026-12-10')
+    expect(tasks).toHaveLength(3)
+    expect(tasks.map((t) => t.slot).sort()).toEqual(['afternoon', 'evening', 'morning'])
+    expect(tasks.every((t) => !t.done && t.stats.length === 1)).toBe(true)
+    expect(confidants).toHaveLength(1)
+    expect(confidants[0].name).toBeTruthy()
+    expect(confidants[0].rank).toBe(1)
+    // The afternoon task is tagged with the sample Confidant.
+    expect(tasks.find((t) => t.slot === 'afternoon')?.confidantId).toBe(confidants[0].id)
+    // Every id is unique.
+    const ids = [...tasks.map((t) => t.id), ...confidants.map((c) => c.id)]
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe('usability: deletes', () => {
+  const base = (): AppState => {
+    const s = emptyState()
+    s.tasks = [
+      { id: 't1', title: 'Run', stats: ['guts'], difficulty: 'normal', slot: 'morning', done: true, doneDate: '2026-12-10', confidantId: 'c1' },
+      { id: 't2', title: 'Read', stats: ['knowledge'], difficulty: 'normal', done: false, location: 'loc-gym' },
+      { id: 't3', title: 'Shift', stats: ['proficiency'], difficulty: 'normal', slot: 'afternoon', done: false, jobId: 'j1', yen: 500 },
+      { id: 't4', title: 'Old shift', stats: ['proficiency'], difficulty: 'normal', slot: 'evening', done: true, doneDate: '2026-12-10', jobId: 'j1', yen: 500 },
+    ]
+    s.days = {
+      '2026-12-10': { date: '2026-12-10', slots: { morning: 't1', afternoon: 't3', evening: 't4' }, completed: ['t1', 't4'] },
+    }
+    s.confidants = [{ id: 'c1', name: 'Maya', arcana: 'Lovers', colour: '#ff4fa3', rank: 2, points: 1, note: '', memories: ['hi'] }]
+    s.deadlines = [{ id: 'd1', title: 'Exam', date: '2026-12-20' }]
+    s.events = [{ id: 'e1', title: 'Festival', date: '2026-12-20', createdAt: '' }]
+    s.downtime = [{ id: 'w1', title: 'Book', kind: 'book', stat: 'knowledge', done: false }]
+    s.jobs = [{ id: 'j1', title: 'Barista', workplace: 'Café', yenPerShift: 500, stats: ['proficiency'], createdAt: '' }]
+    s.targets = [{ id: 'g1', title: 'Goal', date: '2026-12-20', rewardStat: 'guts', status: 'active', createdAt: '' }]
+    s.targetSteps = [{ id: 's1', targetId: 'g1', title: 'Step', done: false }]
+    s.xp = { knowledge: 5, guts: 0, charm: 0, kindness: 0, proficiency: 0 }
+    s.yen = 500
+    return s
+  }
+
+  it('deleting a task removes it from slots and completed lists, keeps XP', () => {
+    const next = deleteTaskFromState(base(), 't1')
+    expect(next.tasks.map((t) => t.id)).not.toContain('t1')
+    expect(next.days['2026-12-10'].slots.morning).toBeUndefined()
+    expect(next.days['2026-12-10'].completed).not.toContain('t1')
+    expect(next.xp.knowledge).toBe(5)
+  })
+
+  it('deleting a Confidant clears their tag from tasks but keeps the tasks', () => {
+    const next = deleteConfidantFromState(base(), 'c1')
+    expect(next.confidants).toHaveLength(0)
+    expect(next.tasks.find((t) => t.id === 't1')?.confidantId).toBeUndefined()
+    expect(next.tasks).toHaveLength(4)
+  })
+
+  it('deleting a job removes uncompleted shifts and their slots, keeps done shifts', () => {
+    const next = deleteJobFromState(base(), 'j1')
+    expect(next.jobs).toHaveLength(0)
+    expect(next.tasks.map((t) => t.id)).toEqual(['t1', 't2', 't4'])
+    expect(next.days['2026-12-10'].slots.afternoon).toBeUndefined()
+    expect(next.days['2026-12-10'].slots.evening).toBe('t4')
+    expect(next.yen).toBe(500)
+  })
+
+  it('deleting a target removes its steps; deleting a spot clears task locations', () => {
+    const next = deleteTargetFromState(base(), 'g1')
+    expect(next.targets).toHaveLength(0)
+    expect(next.targetSteps).toHaveLength(0)
+    const next2 = deleteLocationFromState(next, 'loc-gym')
+    expect(next2.tasks.find((t) => t.id === 't2')?.location).toBeUndefined()
+    expect(next2.locations?.map((l) => l.id)).not.toContain('loc-gym')
+  })
+
+  it('deleting deadlines, events and downtime removes only that item', () => {
+    const s = base()
+    expect(deleteDeadlineFromState(s, 'd1').deadlines).toHaveLength(0)
+    expect(deleteEventFromState(s, 'e1').events).toHaveLength(0)
+    expect(deleteDowntimeFromState(s, 'w1').downtime).toHaveLength(0)
+    expect(s.deadlines).toHaveLength(1) // originals untouched
   })
 })

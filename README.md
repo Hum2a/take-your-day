@@ -206,7 +206,7 @@ take-your-day/
 ## Known limits (honest list)
 
 - The Windows/desktop layout is the phone column centred on a dark background — intentional, not a bug.
-- Undoing a completed task removes the completion but does not claw back XP (deliberate — see the comment in `App.tsx`).
+- Undoing a completed task removes the completion but does not claw back XP (deliberate — see the comment in `App.tsx`). The same applies to job shifts: undoing a completed shift keeps the yen it paid, and deleting a job keeps completed shifts (and their yen) in history. Deleting anything else never removes XP already earned.
 - Without a `DATABASE_URL` binding, server-side state is in memory and dies with the isolate. localStorage still works. With the binding, the row in `user_state` is the server copy. There is still one fixed user and no auth.
 - The normalized tables (`tasks`, `confidants`, `day_logs`, and the v1 tables) are not filled by the API yet. v1 data rides inside the `user_state` JSON.
 - API routes are unit-tested with a mocked database. There is no browser e2e and no test that talks to a real Neon host.
