@@ -105,7 +105,7 @@ Google redirect URI, when `BETTER_AUTH_URL` is the custom domain: `https://take-
 
 ## Reminders (API contract for Turtwig)
 
-No picker UI in this change. Call these routes with the session cookie (`credentials: 'include'`). Every authenticated route uses `session.user.id` only. A body or query user id is ignored. Responses are JSON unless the unsubscribe link says otherwise.
+Picker UI: per-item Off / Morning of / Night before `ChipPicker` on task cards (Today/Mementos, not auto job shifts) and deadline cards (Calendar), plus Settings → Reminders (master switch, address, timezone, send times, test send). Client code: `src/lib/reminders.ts` (pure helpers + honest status labels) and the reminder calls in `src/lib/store.ts`. The UI pushes state before a reminder PUT/test (the routes validate the item against server state), loads choices/settings when a session appears, and never shows a reminder as active when it cannot send (signed out, master switch off, no effective timezone, no due day, done, or past). Call these routes with the session cookie (`credentials: 'include'`). Every authenticated route uses `session.user.id` only. A body or query user id is ignored. Responses are JSON unless the unsubscribe link says otherwise.
 
 `emailEnabled` defaults to **false**. Each item defaults to `off` when it has no `item_reminders` row. Both have to be on before the cron sends. Defaulting the master switch to true would email the user as soon as they opted in the first item. The default false is the consent for the mailbox. Items stay off for existing saves.
 

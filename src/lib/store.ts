@@ -8,6 +8,14 @@
 // Nothing here throws when offline — a failed sync is a status, not an error.
 
 import { isLifeStage, normalizePresets, normalizeWorkdays } from './logic'
+import {
+  normalizeNotificationSettings,
+  normalizeReminderItems,
+  type NotificationSettings,
+  type ReminderChoice,
+  type ReminderKind,
+} from './reminders'
+
 import { DEFAULT_LOCATIONS, DEFAULT_WORKDAYS, emptyState, type AppState, type Confidant, type Task } from './types'
 
 const STORAGE_KEY = 'take-your-day:v1'
@@ -284,4 +292,95 @@ export async function pullFromApi(): Promise<RemoteState> {
   } catch {
     return { kind: 'unavailable' }
   }
+}
+
+// --- Email reminders (contract: AGENTS.md "Reminders") -----------------
+// Same-origin /api routes with the session cookie. The per-item choice
+// lives server-side in item_reminders — never in the AppState blob.
+
+export type ReminderApiResult<T> =
+  | { kind: 'ok'; value: T }
+  | { kind: 'unauthorized' }
+  | { kind: 'error'; status: number; error?: string }
+
+async function reminderRequest<T>(
+  path: string,
+  init: RequestInit,
+  parse: (body: unknown) => T | null,
+): Promise<ReminderApiResult<T>> {
+  if (API_URL === undefined) return { kind: 'error', status: 0 }
+  try {
+    const res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      ...credentials,
+      headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (res.status === 401) return { kind: 'unauthorized' }
+    const body: unknown = await res.json().catch(() => null)
+    if (!res.ok) {
+      const error =
+        body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string'
+          ? ((body as { error: string }).error)
+          : undefined
+      return { kind: 'error', status: res.status, error }
+    }
+    const value = parse(body)
+    return value === null ? { kind: 'error', status: res.status } : { kind: 'ok', value }
+  } catch {
+    return { kind: 'error', status: 0 }
+  }
+}
+
+export function fetchNotificationSettings(): Promise<ReminderApiResult<NotificationSettings>> {
+  return reminderRequest('/api/notification-settings', { method: 'GET' }, normalizeNotificationSettings)
+}
+
+export type NotificationSettingsPatch = Partial<{
+  emailEnabled: boolean
+  email: string | null
+  timezone: string | null
+  morningTime: string
+  eveningTime: string
+}>
+
+export function updateNotificationSettings(
+  patch: NotificationSettingsPatch,
+): Promise<ReminderApiResult<NotificationSettings>> {
+  return reminderRequest(
+    '/api/notification-settings',
+    { method: 'PUT', body: JSON.stringify(patch) },
+    normalizeNotificationSettings,
+  )
+}
+
+export function fetchReminders(): Promise<
+  ReminderApiResult<{ choices: Record<string, ReminderChoice>; dueDates: Record<string, string | null> }>
+> {
+  return reminderRequest('/api/reminders', { method: 'GET' }, normalizeReminderItems)
+}
+
+export function setItemReminder(
+  kind: ReminderKind,
+  id: string,
+  reminder: ReminderChoice,
+): Promise<ReminderApiResult<ReminderChoice>> {
+  return reminderRequest(
+    `/api/reminders/${kind}/${encodeURIComponent(id)}`,
+    { method: 'PUT', body: JSON.stringify({ reminder }) },
+    (body) => {
+      if (!body || typeof body !== 'object') return null
+      const value = (body as { reminder?: unknown }).reminder
+      return value === 'off' || value === 'morning-of' || value === 'night-before' ? value : null
+    },
+  )
+}
+
+export function sendTestReminder(
+  kind: ReminderKind,
+  id: string,
+): Promise<ReminderApiResult<true>> {
+  return reminderRequest('/api/reminders/test', { method: 'POST', body: JSON.stringify({ kind, id }) }, (body) =>
+    body && typeof body === 'object' && (body as { ok?: unknown }).ok === true ? true : null,
+  )
 }

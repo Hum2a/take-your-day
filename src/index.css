@@ -1452,3 +1452,11 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 .exception-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.35rem 0 0.6rem; }
 .exception-actions .btn-small { min-height: 44px; }
 .job-exception-day { border-top: 2px dashed rgba(13, 13, 15, 0.25); margin-top: 0.6rem; padding-top: 0.4rem; }
+
+/* Email reminder picker (task/deadline cards + Settings → Reminders) */
+.reminder-picker { flex: 1 1 100%; border-top: 2px dashed rgba(13, 13, 15, 0.25); padding-top: 0.5rem; }
+.reminder-picker .picker-field { margin-bottom: 0.25rem; }
+.reminder-status { margin-bottom: 0.35rem; }
+.deadline-card .reminder-picker { flex: 1 1 100%; }
+.settings-card label { display: block; margin: 0.5rem 0; font-weight: 700; }
+.settings-card label input { display: block; width: 100%; min-height: 44px; margin-top: 0.25rem; }
