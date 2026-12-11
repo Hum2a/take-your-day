@@ -7,7 +7,8 @@
 // If the API is unreachable, everything keeps working locally and the UI says so.
 // Nothing here throws when offline — a failed sync is a status, not an error.
 
-import { DEFAULT_LOCATIONS, emptyState, type AppState, type Confidant, type Task } from './types'
+import { isLifeStage, normalizeWorkdays } from './logic'
+import { DEFAULT_LOCATIONS, DEFAULT_WORKDAYS, emptyState, type AppState, type Confidant, type Task } from './types'
 
 const STORAGE_KEY = 'take-your-day:v1'
 
@@ -28,12 +29,21 @@ export const API_URL = resolveApiBase(
   import.meta.env.PROD,
 )
 
+export function normalizeState(state: AppState): AppState {
+  return {
+    ...emptyState(),
+    ...state,
+    lifeStage: isLifeStage(state.lifeStage) ? state.lifeStage : undefined,
+    workdays: normalizeWorkdays(state.workdays),
+  }
+}
+
 export function loadLocal(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return emptyState()
     const parsed = JSON.parse(raw) as Partial<AppState>
-    return { ...emptyState(), ...parsed }
+    return normalizeState({ ...emptyState(), ...parsed })
   } catch {
     return emptyState()
   }
@@ -64,7 +74,7 @@ export function validateImport(raw: unknown): AppState | null {
   }
   if (p.tasks.some((t) => !t || typeof t !== 'object' || typeof (t as Task).id !== 'string' || typeof (t as Task).title !== 'string')) return null
   if (p.confidants.some((c) => !c || typeof c !== 'object' || typeof (c as Confidant).id !== 'string')) return null
-  return { ...emptyState(), ...p }
+  return normalizeState({ ...emptyState(), ...p })
 }
 
 /** First-run onboarding flag. Kept in a separate localStorage key on
@@ -140,7 +150,9 @@ export function hasUserData(state: AppState): boolean {
     (state.seasonsCompleted ?? 0) > 0 ||
     Object.keys(state.days).length > 0 ||
     customLocation ||
-    xpAny
+    xpAny ||
+    !!state.lifeStage ||
+    JSON.stringify(normalizeWorkdays(state.workdays)) !== JSON.stringify(DEFAULT_WORKDAYS)
   )
 }
 

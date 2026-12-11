@@ -22,7 +22,9 @@ Use these words. Do not rename them in UI copy or in types.
 
 | Term | Meaning in this app |
 |---|---|
-| Slot | `morning` / `afternoon` / `evening`. Three per day. |
+| Slot | `morning` / `afternoon` / `evening`. Three per day. Labels vary by optional life stage: 9–5 = Before work / Work + lunch / After work; Student = Morning / Classes / Evening; unset = Morning / Afternoon / Evening. |
+| Life stage | Optional `lifeStage`: Student, 9–5 worker, Shift work, Freelance/self-employed, Carer/other. Absent on old saves; no framing change until picked. |
+| Workdays | ISO weekdays (Mon=1…Sun=7), default Mon–Fri, editable in Settings. Frames Today and shapes Fill my day on workdays. |
 | Task / request | A thing to do. Mementos is the request board. The type is `Task`. |
 | Stat | One of Knowledge, Guts, Charm, Kindness, Proficiency. Keys: `knowledge`, `guts`, `charm`, `kindness`, `proficiency`. |
 | Rank (stat) | 1–5. 10 XP per rank. Rank 1 is the start (0 XP). |
@@ -37,7 +39,7 @@ Use these words. Do not rename them in UI copy or in types.
 | Downtime | A book, film, or place. Finishing one gives +1 XP in its stat. |
 | Velvet Room | Tips, habit fusion, and the Compendium. |
 | Hideout | Read-only view of the crew. No chat. |
-| Yen | Fake score from part-time job shifts. It buys nothing. |
+| Yen / pay | Fake score from part-time job shifts; framed as pay per workday for a 9–5 worker. It buys nothing. |
 | New Game+ | An explicit new season. Not a wipe. |
 
 ## Numbers the code and README agree on
@@ -88,7 +90,7 @@ Per task and per deadline, a reminder can be `off` (the default), `morning-of`, 
 
 ### Later tier (on main, on top of v1)
 
-Part-time jobs and a yen balance, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
+Adult-life framing (life stage, workdays, adult-admin templates, 9–5 Work presentation), part-time jobs and a yen balance, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
 
 Season flavour, from `SEASON_INFO`: spring = new routines, summer = long days, autumn = focus weeks, winter = slow and steady. Northern-hemisphere calendar months in `seasonForDate`.
 

@@ -68,6 +68,20 @@ export const SLOTS: { key: Slot; label: string }[] = [
   { key: 'evening', label: 'Evening' },
 ]
 
+/** Optional adult-life framing. Absent on old saves and for users who
+ *  have not picked one yet, so their labels and behaviour do not change. */
+export type LifeStage = 'student' | 'nine-to-five' | 'shift-work' | 'freelance' | 'carer-other'
+
+export const LIFE_STAGES: { key: LifeStage; label: string; blurb: string }[] = [
+  { key: 'student', label: 'Student', blurb: 'Classes shape the middle of the day.' },
+  { key: 'nine-to-five', label: '9–5 worker', blurb: 'Before work, work + lunch, then after work.' },
+  { key: 'shift-work', label: 'Shift work', blurb: 'Variable hours, shaped around your shifts.' },
+  { key: 'freelance', label: 'Freelance / self-employed', blurb: 'Variable hours, shaped by the work you choose.' },
+  { key: 'carer-other', label: 'Carer / other', blurb: 'A different rhythm — the day is still yours to shape.' },
+]
+
+export const DEFAULT_WORKDAYS = [1, 2, 3, 4, 5] // ISO weekdays: Monday=1 … Sunday=7
+
 export type Difficulty = 'normal' | 'hard'
 
 /** Weather for a day. Sunny is the default. Rain changes what works:
@@ -276,6 +290,11 @@ export interface AppState {
    *  increments the season counter. Nothing is reset or lost. */
   seasonsCompleted?: number
   lastSeasonStart?: string // ISO date the current season began
+  /** Adult-life framing chosen in onboarding/Settings. Optional so old
+   *  saves keep the original Morning/Afternoon/Evening behaviour. */
+  lifeStage?: LifeStage
+  /** ISO weekdays (Monday=1 … Sunday=7) treated as work/class days. */
+  workdays?: number[]
 }
 
 export function emptyState(): AppState {
@@ -297,6 +316,7 @@ export function emptyState(): AppState {
     locations: [...DEFAULT_LOCATIONS],
     seasonsCompleted: 0,
     lastSeasonStart: todayISO(),
+    workdays: [...DEFAULT_WORKDAYS],
   }
 }
 

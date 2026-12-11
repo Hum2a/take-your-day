@@ -34,6 +34,7 @@ import type {
   Deadline,
   Difficulty,
   Job,
+  LifeStage,
   Location,
   PlannedEvent,
   Season,
@@ -45,7 +46,7 @@ import type {
   Task,
   Weather,
 } from './types'
-import { addDaysISO, DEFAULT_LOCATIONS, SLOTS, uid } from './types'
+import { addDaysISO, DEFAULT_LOCATIONS, DEFAULT_WORKDAYS, LIFE_STAGES, SLOTS, uid } from './types'
 
 export const XP_PER_RANK = 10
 export const MAX_STAT_RANK = 5
@@ -486,14 +487,125 @@ export function withDefaultLocations(locations: Location[] | undefined): Locatio
   return locations
 }
 
+/* ---------------- Adult life / life stages ---------------- */
+
+const SLOT_LABELS: Record<LifeStage, Record<Slot, string>> = {
+  student: { morning: 'Morning', afternoon: 'Classes', evening: 'Evening' },
+  'nine-to-five': { morning: 'Before work', afternoon: 'Work + lunch', evening: 'After work' },
+  'shift-work': { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' },
+  freelance: { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' },
+  'carer-other': { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' },
+}
+
+/** The one place slot ids become words. No life stage means the original
+ *  labels, exactly as before this feature existed. */
+export function slotLabel(slot: Slot, lifeStage?: LifeStage): string {
+  if (!lifeStage) return SLOTS.find((s) => s.key === slot)?.label ?? slot
+  return SLOT_LABELS[lifeStage][slot]
+}
+
+export function isLifeStage(value: unknown): value is LifeStage {
+  return typeof value === 'string' && LIFE_STAGES.some((s) => s.key === value)
+}
+
+/** Keep only real ISO weekdays, de-duplicated and Monday-first. An absent
+ *  or malformed value falls back to Monday–Friday; an intentionally empty
+ *  list stays empty (someone may have no fixed workdays). */
+export function normalizeWorkdays(value: unknown): number[] {
+  if (!Array.isArray(value)) return [...DEFAULT_WORKDAYS]
+  return [...new Set(value.filter((d): d is number => Number.isInteger(d) && d >= 1 && d <= 7))].sort(
+    (a, b) => a - b,
+  )
+}
+
+/** ISO weekday for a date: Monday=1 … Sunday=7. */
+export function isoWeekday(iso: string): number {
+  const day = new Date(`${iso}T12:00:00`).getDay()
+  return day === 0 ? 7 : day
+}
+
+export function isWorkday(iso: string, workdays?: number[]): boolean {
+  return normalizeWorkdays(workdays).includes(isoWeekday(iso))
+}
+
+/** Light-touch framing for Today. Null when no life stage has been picked,
+ *  so existing users see no new banner. Shift/freelance copy acknowledges
+ *  variable hours instead of pretending a fixed pattern. */
+export function dayFraming(
+  lifeStage: LifeStage | undefined,
+  iso: string,
+  workdays?: number[],
+): string | null {
+  if (!lifeStage) return null
+  if (lifeStage === 'shift-work') return 'Variable hours — shape the day around your shift.'
+  if (lifeStage === 'freelance') return 'Variable hours — shape the day around the work you choose.'
+  const work = isWorkday(iso, workdays)
+  if (lifeStage === 'student') {
+    return work ? 'Class day — small wins around your classes.' : 'Day off — the day is yours.'
+  }
+  if (lifeStage === 'nine-to-five') {
+    return work ? 'Workday — small wins around the job.' : 'Day off — the day is yours.'
+  }
+  return work ? 'A fuller day — small wins still count.' : 'Day off — the day is yours.'
+}
+
+/** One-tap adult-life admin. These are ordinary Mementos requests with
+ *  sensible defaults — deliberately no new system behind them. */
+export interface AdultTemplate {
+  id: string
+  title: string
+  stats: StatKey[]
+  difficulty: Difficulty
+  setting?: Task['setting']
+  recurring?: Task['recurring']
+  freeAction?: boolean
+  location?: string
+  blurb: string
+}
+
+export const ADULT_TEMPLATES: AdultTemplate[] = [
+  { id: 'pay-bills', title: 'Pay bills', stats: ['proficiency'], difficulty: 'normal', setting: 'indoor', recurring: 'weekly', location: 'loc-home', blurb: 'Money admin, handled.' },
+  { id: 'grocery-shop', title: 'Grocery shop', stats: ['proficiency'], difficulty: 'normal', setting: 'outdoor', recurring: 'weekly', blurb: 'Food in, week sorted.' },
+  { id: 'laundry', title: 'Laundry', stats: ['proficiency'], difficulty: 'normal', setting: 'indoor', recurring: 'weekly', location: 'loc-home', blurb: 'Clean clothes, clear head.' },
+  { id: 'book-appointment', title: 'Book an appointment', stats: ['knowledge'], difficulty: 'normal', setting: 'indoor', blurb: 'The call you keep putting off.' },
+  { id: 'clean-flat', title: 'Clean the flat', stats: ['proficiency'], difficulty: 'normal', setting: 'indoor', recurring: 'weekly', location: 'loc-home', blurb: 'A home that helps you rest.' },
+  { id: 'call-family', title: 'Call family', stats: ['kindness'], difficulty: 'normal', setting: 'indoor', freeAction: true, blurb: 'Quick, and it never uses a slot.' },
+  { id: 'meal-prep', title: 'Meal prep', stats: ['proficiency'], difficulty: 'normal', setting: 'indoor', recurring: 'weekly', location: 'loc-home', blurb: 'Future you says thanks.' },
+  { id: 'admin-hour', title: 'Admin hour', stats: ['proficiency'], difficulty: 'normal', setting: 'indoor', recurring: 'weekly', location: 'loc-home', blurb: 'Inbox, forms and loose ends.' },
+]
+
+export function taskInputFromTemplate(template: AdultTemplate): {
+  title: string
+  stats: StatKey[]
+  difficulty: Difficulty
+  setting?: Task['setting']
+  recurring?: Task['recurring']
+  freeAction?: boolean
+  location?: string
+} {
+  return {
+    title: template.title,
+    stats: [...template.stats],
+    difficulty: template.difficulty,
+    setting: template.setting,
+    recurring: template.recurring,
+    freeAction: template.freeAction,
+    location: template.location,
+  }
+}
+
 /* ---------------- Sample day (first-run onboarding) ---------------- */
 
 /** Example content for "Try a sample day": three tasks, one per slot,
  *  plus one sample Confidant — all deletable, all ordinary data. The
- *  morning task is tagged with the sample Confidant so the bond loop
- *  is visible from the first screen. Pure: takes the day, returns the
- *  additions; the caller merges them into state. */
-export function sampleDay(today: string): { tasks: Task[]; confidants: Confidant[] } {
+ *  afternoon task is tagged with the sample Confidant so the bond loop
+ *  is visible from the first screen. Pure: takes the day and life stage,
+ *  returns the additions; the caller merges them into state. With no
+ *  life stage this is exactly the original sample day. */
+export function sampleDay(
+  today: string,
+  lifeStage?: LifeStage,
+): { tasks: Task[]; confidants: Confidant[] } {
   const confidant: Confidant = {
     id: uid(),
     name: 'Maya',
@@ -501,43 +613,59 @@ export function sampleDay(today: string): { tasks: Task[]; confidants: Confidant
     colour: '#ff4fa3',
     rank: 1,
     points: 0,
-    note: 'Coffee on Saturdays — she keeps me honest.',
+    note:
+      lifeStage === 'nine-to-five'
+        ? 'Lunch walks and honest check-ins — she keeps me human during the week.'
+        : 'Coffee on Saturdays — she keeps me honest.',
     memories: [],
     gates: [],
   }
-  const tasks: Task[] = [
-    {
-      id: uid(),
-      title: 'Go for a morning run',
-      stats: ['guts'],
-      difficulty: 'normal',
-      slot: 'morning',
-      date: today,
-      done: false,
-      setting: 'outdoor',
-    },
-    {
-      id: uid(),
-      title: 'Read 20 pages with Maya',
-      stats: ['knowledge'],
-      confidantId: confidant.id,
-      difficulty: 'normal',
-      slot: 'afternoon',
-      date: today,
-      done: false,
-      setting: 'indoor',
-    },
-    {
-      id: uid(),
-      title: 'Cook something new',
-      stats: ['proficiency'],
-      difficulty: 'normal',
-      slot: 'evening',
-      date: today,
-      done: false,
-      setting: 'indoor',
-    },
-  ]
+  const byStage: Record<
+    LifeStage | 'default',
+    { title: string; stats: StatKey[]; slot: Slot; setting: Task['setting']; withConfidant?: boolean }[]
+  > = {
+    default: [
+      { title: 'Go for a morning run', stats: ['guts'], slot: 'morning', setting: 'outdoor' },
+      { title: 'Read 20 pages with Maya', stats: ['knowledge'], slot: 'afternoon', setting: 'indoor', withConfidant: true },
+      { title: 'Cook something new', stats: ['proficiency'], slot: 'evening', setting: 'indoor' },
+    ],
+    student: [
+      { title: 'Go for a morning run', stats: ['guts'], slot: 'morning', setting: 'outdoor' },
+      { title: 'Revise with Maya', stats: ['knowledge'], slot: 'afternoon', setting: 'indoor', withConfidant: true },
+      { title: 'Cook something new', stats: ['proficiency'], slot: 'evening', setting: 'indoor' },
+    ],
+    'nine-to-five': [
+      { title: 'Gym before work', stats: ['guts'], slot: 'morning', setting: 'indoor' },
+      { title: 'Walk at lunch with Maya', stats: ['kindness'], slot: 'afternoon', setting: 'outdoor', withConfidant: true },
+      { title: 'Cook something proper', stats: ['proficiency'], slot: 'evening', setting: 'indoor' },
+    ],
+    'shift-work': [
+      { title: 'Get outside before your shift', stats: ['guts'], slot: 'morning', setting: 'outdoor' },
+      { title: 'Proper break — walk and eat with Maya', stats: ['kindness'], slot: 'afternoon', setting: 'outdoor', withConfidant: true },
+      { title: 'Wind down after work', stats: ['proficiency'], slot: 'evening', setting: 'indoor' },
+    ],
+    freelance: [
+      { title: 'Plan the day’s work', stats: ['proficiency'], slot: 'morning', setting: 'indoor' },
+      { title: 'Deep-work block with Maya', stats: ['knowledge'], slot: 'afternoon', setting: 'indoor', withConfidant: true },
+      { title: 'Log off and cook', stats: ['proficiency'], slot: 'evening', setting: 'indoor' },
+    ],
+    'carer-other': [
+      { title: 'Go for a morning run', stats: ['guts'], slot: 'morning', setting: 'outdoor' },
+      { title: 'Read 20 pages with Maya', stats: ['knowledge'], slot: 'afternoon', setting: 'indoor', withConfidant: true },
+      { title: 'Cook something new', stats: ['proficiency'], slot: 'evening', setting: 'indoor' },
+    ],
+  }
+  const tasks: Task[] = byStage[lifeStage ?? 'default'].map((item) => ({
+    id: uid(),
+    title: item.title,
+    stats: item.stats,
+    confidantId: item.withConfidant ? confidant.id : undefined,
+    difficulty: 'normal',
+    slot: item.slot,
+    date: today,
+    done: false,
+    setting: item.setting,
+  }))
   return { tasks, confidants: [confidant] }
 }
 
@@ -634,9 +762,46 @@ export interface FillResult {
  *   earliest date first.
  * - Stats are spread across the day: each slot prefers a task that trains
  *   a stat nothing else today trains yet.
+ * - On a picked life stage's workday, slots also prefer work-shaped tasks:
+ *   energising before work, light at lunch, home/admin after work. Days
+ *   off (and no life stage) fill exactly as before.
  * Pure — the caller applies `slots` to the day log and the tasks.
  */
-export function fillMyDay(state: AppState, today: string, weather?: Weather): FillResult {
+export interface FillMyDayOptions {
+  lifeStage?: LifeStage
+  workdays?: number[]
+}
+
+/** How well a task fits a workday slot. Deliberately simple keyword/stat
+ *  heuristics, not a scheduling engine: energising before work, light at
+ *  lunch, home/admin/people after work. */
+function workdaySlotScore(task: Task, slot: Slot): number {
+  const title = task.title.toLowerCase()
+  const has = (...words: string[]) => words.some((w) => title.includes(w))
+  let score = 0
+  if (slot === 'morning') {
+    if (has('gym', 'run', 'walk', 'commute', 'prep', 'plan', 'outside', 'exercise')) score += 3
+    if (task.stats.includes('guts')) score += 1
+    if (task.stats.includes('proficiency')) score += 1
+  } else if (slot === 'afternoon') {
+    if (has('lunch', 'walk', 'coffee', 'call', 'read', 'break', 'stretch')) score += 3
+    if (task.difficulty === 'normal') score += 1
+    if (task.difficulty === 'hard') score -= 3
+    if (task.stats.includes('kindness') || task.stats.includes('charm')) score += 1
+  } else {
+    if (has('cook', 'clean', 'laundry', 'family', 'admin', 'bills', 'meal', 'home', 'wind down')) score += 3
+    if (task.stats.includes('proficiency') || task.stats.includes('kindness')) score += 1
+    if (task.setting === 'indoor') score += 1
+  }
+  return score
+}
+
+export function fillMyDay(
+  state: AppState,
+  today: string,
+  weather?: Weather,
+  options: FillMyDayOptions = {},
+): FillResult {
   const log = state.days[today] ?? { date: today, slots: {}, completed: [] }
   const emptySlots = SLOTS.map((s) => s.key).filter((k) => !log.slots[k])
   if (emptySlots.length === 0) return { slots: {}, filled: [] }
@@ -677,15 +842,24 @@ export function fillMyDay(state: AppState, today: string, weather?: Weather): Fi
 
   const slots: Partial<Record<Slot, string>> = {}
   const filled: Slot[] = []
+  // Workday shaping only kicks in once a life stage has been picked, so
+  // existing users keep the original Fill my day exactly. Shift work and
+  // freelance hours vary too much for a fixed before/lunch/after shape.
+  const shapeForWorkday =
+    !!options.lifeStage &&
+    options.lifeStage !== 'shift-work' &&
+    options.lifeStage !== 'freelance' &&
+    isWorkday(today, options.workdays)
   for (const slot of emptySlots) {
     let best: Task | undefined
-    let bestNewStats = -1
+    let bestScore = -Infinity
     for (const t of candidates) {
       if (Object.values(slots).includes(t.id)) continue
       const newStats = t.stats.filter((s) => !usedStats.has(s)).length
-      if (newStats > bestNewStats) {
+      const score = newStats * 2 + (shapeForWorkday ? workdaySlotScore(t, slot) : 0)
+      if (score > bestScore) {
         best = t
-        bestNewStats = newStats
+        bestScore = score
       }
     }
     if (!best) break

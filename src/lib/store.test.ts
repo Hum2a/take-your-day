@@ -2,7 +2,7 @@
 // deterministic (they return local/false without touching the network);
 // validateImport is pure and fully covered here.
 import { describe, expect, it } from 'vitest'
-import { checkApi, hasUserData, pushToApi, resolveApiBase, sameState, validateImport } from './store'
+import { checkApi, hasUserData, normalizeState, pushToApi, resolveApiBase, sameState, validateImport } from './store'
 import { emptyState } from './types'
 
 describe('resolveApiBase', () => {
@@ -83,5 +83,22 @@ describe('store: validateImport', () => {
     }
     expect(validateImport({ ...base, tasks: [{ title: 'No id' }] })).toBeNull()
     expect(validateImport({ ...base, confidants: [{ name: 'No id' }] })).toBeNull()
+  })
+})
+
+
+describe('store: adult-life settings', () => {
+  it('normalises life stage and workdays from old or malformed saves', () => {
+    const out = normalizeState({ ...emptyState(), lifeStage: 'nine-to-five', workdays: [5, 1, 1, 99] })
+    expect(out.lifeStage).toBe('nine-to-five')
+    expect(out.workdays).toEqual([1, 5])
+    const bad = normalizeState({ ...emptyState(), lifeStage: 'retired' as never, workdays: 'weekdays' as never })
+    expect(bad.lifeStage).toBeUndefined()
+    expect(bad.workdays).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('counts a chosen life stage or custom workdays as user data', () => {
+    expect(hasUserData({ ...emptyState(), lifeStage: 'nine-to-five' })).toBe(true)
+    expect(hasUserData({ ...emptyState(), workdays: [1, 2, 3, 4] })).toBe(true)
   })
 })
