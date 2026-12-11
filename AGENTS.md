@@ -1,6 +1,6 @@
 # Take Your Day — agent notes
 
-Persona-inspired habit tracker. React 19 + Vite PWA on Cloudflare Pages, Hono API on Cloudflare Workers, Neon Postgres via Drizzle. GitHub `main` is the source of truth. Do not invent credentials, account ids, or live URLs. Do not commit secrets. No Atlus assets.
+Persona-inspired habit tracker. React 19 + Vite PWA and the Hono API run as one Cloudflare Worker (`take-your-day-api`), Neon Postgres via Drizzle. GitHub `main` is the source of truth. Do not invent credentials, account ids, or live URLs. Do not commit secrets. No Atlus assets. Do not deploy, and do not delete the Pages project, unless the user asks.
 
 ## Rules for agents
 
@@ -15,7 +15,7 @@ Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agree
 - Health runs `select 1` when a binding is set. Success reports `database: "neon"`. A failed ping returns HTTP 503 and does not report neon.
 - `tasks`, `confidants`, `day_logs`, and the later tables are in the schema. The API does not write them. The whole `AppState` JSON lives in `user_state.state`.
 - Migrations are tracked in `schema_migrations`. See **Migrations** below. The normalized SQL is not required for `/api/health`.
-- The frontend sync logic in `src/lib/store.ts` already uses `VITE_API_URL` plus `GET /api/health`. Leave it unless that check breaks. Synced means the health request returned ok.
+- The frontend sync logic in `src/lib/store.ts` uses `GET /api/health`. A production build with `VITE_API_URL` unset or empty calls same-origin `/api`. A non-empty `VITE_API_URL` is an absolute origin (the workers.dev URL still works; CORS allows it). Vite dev with the variable unset stays local-only. Synced means the health request returned ok. The header wording stays "Synced", "Local mode — not synced", and "Local mode".
 - `public/sw.js` does not cache `/api/*`. Keep it that way. The manifest stays installable (`display: standalone`).
 
 ## Secrets and variables
@@ -24,35 +24,37 @@ Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agree
 |---|---|---|
 | `DATABASE_URL` | GitHub Actions secret, and Worker secret of the same name | Neon connection string. Never in git, never in a wrangler var, never echoed. The Migrate workflow and `npm run db:migrate` use this secret or the local env. |
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret | Also the local shell if you are not using `wrangler login`. |
-| `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret, and gitignored `.env.deploy` for local deploys | Passed into Wrangler at deploy time. Do not put it in `wrangler.toml` or `wrangler.worker.toml`. |
-| `VITE_API_URL` | GitHub Actions **variable** (not a secret), and `.env.deploy` for local web deploys | Public Worker origin, no path, no trailing slash. Empty until the first Worker deploy prints a `https://….workers.dev` URL. |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret, and gitignored `.env.deploy` for local deploys | Passed into Wrangler at deploy time. Do not put it in `wrangler.worker.toml`. |
+| `VITE_API_URL` | Optional. `.env` or `.env.deploy` for a local build. Not required by the Deploy workflow. | Public origin, no path, no trailing slash. Empty means same-origin `/api` in a production build, and local-only in Vite dev. |
 
-Minimum Cloudflare API token permissions: **Workers Scripts Edit**, **Cloudflare Pages Edit**, **Account read**.
+Workers Scripts Edit and Account read cover `wrangler deploy`. Attaching the custom domain also needs zone read for `humza.website` and Workers custom-domain edit (`PUT /accounts/{account_id}/workers/domains`). If that call fails, the workflow prints the API error and continues. It does not deploy Pages.
 
-Copy `.env.example` to `.env` for local `DATABASE_URL` / `VITE_API_URL`. Copy `.env.deploy.example` to `.env.deploy` for `CLOUDFLARE_ACCOUNT_ID` and `VITE_API_URL`. Both files are gitignored. For `npm run dev:api` against Neon, put `DATABASE_URL` in gitignored `.dev.vars` so Wrangler injects the binding. `.env` alone does not become the Worker binding.
+Copy `.env.example` to `.env` for local `DATABASE_URL` / `VITE_API_URL`. Copy `.env.deploy.example` to `.env.deploy` for `CLOUDFLARE_ACCOUNT_ID` and optional `VITE_API_URL`. Both files are gitignored. For `npm run dev:api` against Neon, put `DATABASE_URL` in gitignored `.dev.vars` so Wrangler injects the binding. `.env` alone does not become the Worker binding.
 
-Optional Worker var `CORS_ORIGIN`: comma-separated extra browser origins (a custom domain). The Pages host `https://take-your-day.pages.dev` (and its subdomains) and localhost are already allowed. Do not hardcode a guessed production URL.
+Optional Worker var `CORS_ORIGIN`: comma-separated extra browser origins. Already allowed: `https://take-your-day.pages.dev` and its subdomains, `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost. Do not reflect an arbitrary `Origin`. Do not put the custom domain in the toml.
 
 ## Deploy
 
-Do not deploy from a cloud agent unless the user explicitly asks. The GitHub workflow is dispatch-only, so a push or merge to `main` does not deploy.
+Do not deploy from a cloud agent unless the user explicitly asks. The GitHub workflow is dispatch-only, so a push or merge to `main` does not deploy. Do not delete the Pages project.
 
-1. Confirm the three repository secrets above exist. Leave `VITE_API_URL` unset for the first run.
-2. Actions → **Deploy** → **Run workflow** on `main`.
-3. The workflow deploys the Worker (`wrangler-action@v3`, config `wrangler.worker.toml`), pushes `DATABASE_URL` with `wrangler secret put` on stdin, then builds the frontend. If the `VITE_API_URL` variable is empty, the build uses the `workers.dev` URL wrangler printed. Pages deploy is `wrangler pages deploy dist --project-name take-your-day --branch main` (production branch only, no preview).
-4. The last step curls `<that origin>/api/health` and fails unless `ok` is true and `database` is `"neon"`.
-5. After the first successful run, set the repository variable `VITE_API_URL` to that printed `workers.dev` origin so later deploys stay pinned. Live Pages and Worker URLs are TBD until that first run.
+Live fallback: https://take-your-day-api.humzab.workers.dev (Worker name unchanged, so the `DATABASE_URL` secret and this host stay). Intended custom domain, once the workflow attaches it and the smoke check passes: https://take-your-day.humza.website. https://take-your-day.pages.dev remains until that Pages project is removed after live verification.
+
+1. Confirm the three repository secrets above exist.
+2. Actions → **Deploy** → **Run workflow** on the branch to ship. `attach_domain` defaults to true. From the CLI: `gh workflow run deploy.yml --ref <branch>`. To skip the domain: `gh workflow run deploy.yml --ref <branch> -f attach_domain=false`.
+3. The workflow builds the frontend with `VITE_API_URL` empty, deploys the Worker (`wrangler-action@v3`, config `wrangler.worker.toml`, assets in `dist/`), then pushes `DATABASE_URL` with `wrangler secret put` on stdin.
+4. The attach step looks up zone `humza.website` and PUTs the hostname onto `take-your-day-api`. Failure is a `::warning::` with the API error body. The job still smoke-checks workers.dev.
+5. Smoke checks (`scripts/smoke-worker.mjs`) require `/api/health` to report `ok: true` and `database: "neon"`, HTML from `/` and `/mementos`, 200 from `/manifest.webmanifest` and `/sw.js`, and a `GET` + `PUT` of the existing `/api/state` body. There is one `user_state` row (`FIXED_USER_ID`). The check does not write a new payload. If the row is missing it skips the write. The custom domain is checked only when attach reported success, and only if the host resolves; that state check is a read.
 
 Local equivalents, once `.env.deploy` exists and the token is in the environment or `wrangler login`:
 
 ```bash
 printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
-npm run deploy:api
-npm run deploy:web   # needs VITE_API_URL in the environment or .env.deploy
-npm run deploy       # API, then web
+npm run deploy:web   # build only. Empty VITE_API_URL means same-origin /api
+npm run deploy:api   # wrangler deploy -c wrangler.worker.toml
+npm run deploy       # build, then Worker
 ```
 
-`deploy:web` runs `npm run build` with `VITE_API_URL` set, then the Pages command above. The shell environment wins over `.env.deploy`.
+`deploy:web` does not deploy Pages. The shell environment wins over `.env.deploy`. Local deploy does not attach the custom domain.
 
 ## Migrations
 

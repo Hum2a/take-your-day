@@ -8,7 +8,7 @@ alwaysApply: false
 
 ## Routes
 
-`server/src/index.ts` exposes only:
+`server/src/app.ts` exposes only the routes below. `server/src/index.ts` re-exports that app as the Worker default and must not add named exports (workerd treats those as handlers):
 
 - `GET /api/health`
 - `GET /api/state`
@@ -54,4 +54,4 @@ The API still persists the JSON blob. A new column in the normalized tables does
 
 `FIXED_USER_ID` is `00000000-0000-0000-0000-000000000001`. Every Neon read and write filters on it. Do not take a user id from the query string or body. Auth is a later product change, not a drive-by.
 
-CORS allows `https://take-your-day.pages.dev`, its subdomains, and localhost (`isAllowedOrigin`). Extra origins come from the `CORS_ORIGIN` binding, comma-separated. Methods are `GET`, `PUT`, `OPTIONS`, `HEAD`. Do not set `origin: '*'` and do not hardcode a guessed custom domain in `wrangler.worker.toml`.
+CORS allows `https://take-your-day.pages.dev` and its subdomains, `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost (`isAllowedOrigin`). Extra origins come from the `CORS_ORIGIN` binding, comma-separated. Methods are `GET`, `PUT`, `OPTIONS`, `HEAD`. Do not set `origin: '*'`. Do not put the custom domain in `wrangler.worker.toml`.

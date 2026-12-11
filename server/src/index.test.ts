@@ -6,7 +6,7 @@ vi.mock('./db.ts', () => ({
 }))
 
 import { getDb } from './db.ts'
-import app, { FIXED_USER_ID, resetMemoryState } from './index.ts'
+import app, { FIXED_USER_ID, resetMemoryState } from './app.ts'
 
 const BINDING_URL = 'postgres://binding-user:binding-pass@binding-host/db'
 
@@ -191,6 +191,37 @@ describe('CORS', () => {
       headers: { Origin: 'http://localhost:5173' },
     })
     expect(local.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+  })
+
+  it('allows the Worker host and the custom domain', async () => {
+    const worker = await app.request('/api/health', {
+      headers: { Origin: 'https://take-your-day-api.humzab.workers.dev' },
+    })
+    expect(worker.headers.get('access-control-allow-origin')).toBe(
+      'https://take-your-day-api.humzab.workers.dev',
+    )
+
+    const custom = await app.request('/api/health', {
+      headers: { Origin: 'https://take-your-day.humza.website' },
+    })
+    expect(custom.headers.get('access-control-allow-origin')).toBe('https://take-your-day.humza.website')
+  })
+
+  it('rejects lookalike hosts and non-https app origins', async () => {
+    const lookalike = await app.request('/api/health', {
+      headers: { Origin: 'https://take-your-day.humza.website.evil.com' },
+    })
+    expect(lookalike.headers.get('access-control-allow-origin')).toBeNull()
+
+    const httpCustom = await app.request('/api/health', {
+      headers: { Origin: 'http://take-your-day.humza.website' },
+    })
+    expect(httpCustom.headers.get('access-control-allow-origin')).toBeNull()
+
+    const otherWorker = await app.request('/api/health', {
+      headers: { Origin: 'https://other.humzab.workers.dev' },
+    })
+    expect(otherWorker.headers.get('access-control-allow-origin')).toBeNull()
   })
 
   it('allows an extra origin from the CORS_ORIGIN binding', async () => {

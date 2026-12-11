@@ -1,16 +1,22 @@
 # Production deploy for Take Your Day.
-# Dispatch-only on purpose: another agent pushes app features to main, and a
-# push trigger would publish that work as soon as it lands. Run this workflow
-# from the Actions tab when main is ready to ship.
+# Dispatch-only on purpose: a push trigger would publish other agents' work
+# as soon as it lands. Run this workflow from the Actions tab when the branch
+# is ready to ship.
 #
-# VITE_API_URL is a repository variable. It is empty until the Worker exists.
-# When it is empty, this workflow uses the workers.dev URL printed by
-# `wrangler deploy` for the frontend build and the health check.
+# One Worker (take-your-day-api) serves the Vite build and the Hono API.
+# The frontend is built with VITE_API_URL empty so the bundle calls
+# same-origin /api on both the workers.dev host and the custom domain.
+# This workflow does not deploy Pages and does not delete the Pages project.
 
 name: Deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      attach_domain:
+        description: Attach take-your-day.humza.website as a Workers Custom Domain
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -35,8 +41,17 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Deploy API Worker
-        id: deploy_api
+      - name: Build frontend
+        env:
+          # Empty on purpose. A non-empty workers.dev value would make the
+          # custom domain call a different origin. Same-origin /api works on
+          # every host this Worker serves. An absolute VITE_API_URL still
+          # works for a local build; CORS allows those app origins.
+          VITE_API_URL: ""
+        run: npm run build
+
+      - name: Deploy Worker
+        id: deploy_worker
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -57,91 +72,51 @@ jobs:
           # stdin only. Do not echo the value. Wrangler trims trailing whitespace.
           printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
 
-      - name: Resolve API URL
-        id: api_url
+      - name: Resolve workers.dev URL
+        id: workers_url
         env:
-          CONFIGURED_URL: ${{ vars.VITE_API_URL }}
-          COMMAND_OUTPUT: ${{ steps.deploy_api.outputs.command-output }}
-          COMMAND_STDERR: ${{ steps.deploy_api.outputs.command-stderr }}
-          DEPLOYMENT_URL: ${{ steps.deploy_api.outputs.deployment-url }}
+          COMMAND_OUTPUT: ${{ steps.deploy_worker.outputs.command-output }}
+          COMMAND_STDERR: ${{ steps.deploy_worker.outputs.command-stderr }}
+          DEPLOYMENT_URL: ${{ steps.deploy_worker.outputs.deployment-url }}
         run: |
           set -euo pipefail
-          url="${CONFIGURED_URL:-}"
-          url="${url%/}"
+          printed="$(printf '%s\n%s\n%s\n' "$COMMAND_OUTPUT" "$COMMAND_STDERR" "$DEPLOYMENT_URL" | sed 's/\x1b\[[0-9;]*m//g' | grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' | head -n 1 || true)"
+          url="${printed%/}"
           if [ -z "$url" ]; then
-            printed="$(printf '%s\n%s\n%s\n' "$COMMAND_OUTPUT" "$COMMAND_STDERR" "$DEPLOYMENT_URL" | sed 's/\x1b\[[0-9;]*m//g' | grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' | head -n 1 || true)"
-            url="${printed%/}"
+            url="https://take-your-day-api.humzab.workers.dev"
+            echo "Wrangler did not print a workers.dev URL. Using the documented host ${url}."
           fi
-          if [ -z "$url" ]; then
-            echo "VITE_API_URL is empty and wrangler did not print a workers.dev URL."
-            exit 1
-          fi
-          echo "api_url=${url}" >> "$GITHUB_OUTPUT"
-          echo "API URL: ${url}"
+          echo "workers_url=${url}" >> "$GITHUB_OUTPUT"
+          echo "Workers URL: ${url}"
 
-      - name: Build frontend
+      - name: Attach Workers custom domain
+        id: domain
         env:
-          VITE_API_URL: ${{ steps.api_url.outputs.api_url }}
-        run: npm run build
-
-      - name: Create Pages project if missing
-        env:
+          ATTACH_DOMAIN: ${{ inputs.attach_domain }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          # First deploy: the Pages project does not exist yet and
-          # `wrangler pages deploy` does not create it. Creating an
-          # existing project fails, so tolerate that case.
-          npx wrangler pages project create take-your-day --production-branch main || echo "Pages project create failed or project already exists — continuing to deploy."
+        run: node scripts/attach-worker-domain.mjs
 
-      - name: Deploy Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name take-your-day --branch main
-
-      - name: Attach custom domain
+      - name: Smoke check workers.dev
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WORKERS_URL: ${{ steps.workers_url.outputs.workers_url }}
         run: |
           set -euo pipefail
-          # wrangler 4 does not expose a working `pages domains add`
-          # command, so attach the domain via the Cloudflare API directly.
-          # humza.website is in this Cloudflare account, so DNS is handled
-          # automatically. Tolerate the already-attached case.
-          resp="$(curl -sS -X POST "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/take-your-day/domains" \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-            -H "Content-Type: application/json" \
-            --data '{"name":"take-your-day.humza.website"}')"
-          echo "API response: ${resp}"
-          if echo "${resp}" | grep -q '"success": *true'; then
-            echo "Custom domain attached."
-          else
-            echo "Custom domain add did not report success (may already be attached) — continuing."
-          fi
+          node scripts/smoke-worker.mjs \
+            --base "$WORKERS_URL" \
+            --expect-database neon \
+            --state preserve \
+            --retries 6 \
+            --retry-delay-ms 5000
 
-      - name: Check API health
-        env:
-          API_URL: ${{ steps.api_url.outputs.api_url }}
+      - name: Smoke check custom domain
+        if: steps.domain.outputs.attached == 'true'
         run: |
           set -euo pipefail
-          url="${API_URL%/}/api/health"
-          ok=0
-          for i in 1 2 3 4 5 6; do
-            if body="$(curl -sS --max-time 20 "$url")"; then
-              printf '%s\n' "$body"
-              if printf '%s' "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const b=JSON.parse(s);if(b.ok===true&&b.database==="neon")process.exit(0);process.exit(1)})'; then
-                ok=1
-                break
-              fi
-            fi
-            echo "Health check attempt ${i} did not report database neon. Retrying."
-            sleep 5
-          done
-          if [ "$ok" -ne 1 ]; then
-            echo "Post-deploy health check failed: expected database neon from ${url}."
-            exit 1
-          fi
+          node scripts/smoke-worker.mjs \
+            --base https://take-your-day.humza.website \
+            --expect-database neon \
+            --state read \
+            --retries 4 \
+            --retry-delay-ms 5000 \
+            --allow-unresolved

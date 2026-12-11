@@ -14,7 +14,7 @@ Tabs in the app: **Today**, **Mementos**, **Stats**, **Confidants**, **Calendar*
 
 A day has three slots: **Morning**, **Afternoon**, **Evening**. You add a task, put it in a slot (or leave it on the Mementos board), complete it, and stat XP moves. Missed days stay empty. There is no punishment.
 
-Data lives in `localStorage` (`take-your-day:v1`) and works offline. A JSON export button sits in the footer on every tab. When `VITE_API_URL` is set and `GET /api/health` returns ok, the same `AppState` JSON is also stored on the server. There are no accounts. The server row is one fixed user id, `00000000-0000-0000-0000-000000000001`.
+Data lives in `localStorage` (`take-your-day:v1`) and works offline. A JSON export button sits in the footer on every tab. A production build with `VITE_API_URL` unset calls same-origin `/api`. A non-empty `VITE_API_URL` uses that origin. Vite dev with the variable unset stays local. When `GET /api/health` returns ok, the same `AppState` JSON is also stored on the server. There are no accounts. The server row is one fixed user id, `00000000-0000-0000-0000-000000000001`.
 
 ## Domain vocabulary
 

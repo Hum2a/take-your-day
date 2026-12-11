@@ -1,7 +1,12 @@
-# Wrangler config for the Hono API Worker.
-# Deploy: npm run deploy:api
-#   or:  npx wrangler deploy -c wrangler.worker.toml
+# Wrangler config for the Take Your Day Worker.
+# One Worker serves the Hono API and the Vite build (Workers Static Assets).
+# Name stays `take-your-day-api` so the DATABASE_URL secret and the
+# workers.dev hostname survive. workers.dev stays enabled.
+# Deploy: npm run build && npx wrangler deploy -c wrangler.worker.toml
 # Do not set account_id. The deploy passes CLOUDFLARE_ACCOUNT_ID.
+# Do not set a custom_domain route here. A hostname still bound to Pages
+# would fail `wrangler deploy`. The Deploy workflow attaches
+# take-your-day.humza.website and continues with a warning if that fails.
 # DATABASE_URL is a Worker secret, never a var in this file:
 #   printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
 # nodejs_compat lets the Neon HTTP driver and Drizzle use Node built-ins
@@ -11,3 +16,12 @@ name = "take-your-day-api"
 main = "server/src/index.ts"
 compatibility_date = "2026-12-10"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+# /api/* always hits Hono. Everything else is an asset, with index.html
+# for paths that are not files (the SPA has no server routes).
+run_worker_first = ["/api/*"]

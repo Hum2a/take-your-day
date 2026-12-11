@@ -1,6 +1,6 @@
 # Take Your Day
 
-> **Live:** https://take-your-day.humza.website (custom domain — attached to the Pages project, DNS/certificate still activating as of 2026-12-10) · also at https://take-your-day.pages.dev · API: https://take-your-day-api.humzab.workers.dev (`/api/health` reports database `neon`)
+> **Live:** one Worker, `take-your-day-api`, serves the app and the API at https://take-your-day-api.humzab.workers.dev (`/api/health` reports database `neon`). https://take-your-day.humza.website is the intended host once the Deploy workflow attaches it to that Worker and the smoke check passes. Until that attach succeeds it can still be on the Pages project `take-your-day` (https://take-your-day.pages.dev). This repo does not delete that Pages project.
 
 
 A Persona 5-*inspired* habit tracker — your real life, run like a Persona day.
@@ -21,7 +21,7 @@ Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.curso
 - **Stats** — Knowledge, Guts, Charm, Kindness, Proficiency. 10 XP per rank, Rank 1–5, with a rank-up celebration screen when you hit a new rank.
 - **Confidants** — add a real person (name, Arcana, colour, note). Completing a task tagged with them earns bond points: 3 points = one rank up, Rank 1–10.
 - **Calendar** — month view. Days with completed tasks get a dot; days where every slotted task was cleared get a starburst. Tap a day to see what you did. Missed days just stay empty — no punishment.
-- **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP. When `VITE_API_URL` points at a reachable API, the same state is also stored server-side.
+- **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP. A production build calls same-origin `/api` when `VITE_API_URL` is unset. A non-empty `VITE_API_URL` uses that origin instead. When that health check succeeds, the same state is also stored server-side.
 
 ## What v1 adds (on top of the MVP)
 
@@ -65,7 +65,7 @@ npm run preview    # serve the production build locally
 
 Node 22+ is enough (`node -v`). Node 24 works too.
 
-The frontend talks to the API only when `VITE_API_URL` is set (`.env`, see `.env.example`). It checks `GET /api/health` and shows **Synced** when that responds ok, **Local mode — not synced** when the API is configured but unreachable, and **Local mode** when `VITE_API_URL` is unset. Leave that logic as it is.
+The production bundle calls same-origin `/api` when `VITE_API_URL` is unset or empty, because the Worker serves the SPA and the API together. Set `VITE_API_URL` (`.env`, see `.env.example`) to an absolute origin, such as https://take-your-day-api.humzab.workers.dev, when Vite dev should talk to that host. It checks `GET /api/health` and shows **Synced** when that responds ok, **Local mode — not synced** when the API is configured but unreachable, and **Local mode** when Vite dev has no `VITE_API_URL`. Leave that wording as it is.
 
 `npm run dev:api` reads Worker bindings from gitignored `.dev.vars`, not from `.env`:
 
@@ -94,12 +94,12 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 | Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql`, then `0002_v1.sql`, then `0003_later.sql`. |
 | Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
 | Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
-| Cloudflare | Pages hosts `dist/` (`wrangler.toml`). The Worker serves the API (`wrangler.worker.toml`, `nodejs_compat`). Live URLs are TBD until the first Deploy workflow run. |
-| Frontend sync (`src/lib/store.ts`) | `VITE_API_URL` plus `/api/health`, as described above. |
+| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*"]`. SPA paths that are not files return `index.html`. workers.dev: https://take-your-day-api.humzab.workers.dev. Custom domain, once attached: https://take-your-day.humza.website. The Pages project is not deleted by this repo. |
+| Frontend sync (`src/lib/store.ts`) | Production with `VITE_API_URL` unset uses same-origin `/api`. A set `VITE_API_URL` is an absolute origin. Health check as described above. |
 
 Auth is not built. The fixed user id is a placeholder until accounts exist.
 
-CORS allows `https://take-your-day.pages.dev`, its subdomains, and localhost. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins, such as a custom domain. Do not guess that domain in the toml.
+CORS allows `https://take-your-day.pages.dev` and its subdomains, `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost. Same-origin `/api` does not need CORS. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins. Do not put that domain in the toml, and do not reflect an arbitrary `Origin`.
 
 ## Migrations
 
@@ -119,7 +119,7 @@ npm run db:migrate
 
 ## Deploy
 
-Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`. `account_id` is not in those files; Wrangler receives `CLOUDFLARE_ACCOUNT_ID` from the environment.
+Secrets never go in git and never go in `wrangler.worker.toml`. `account_id` is not in that file; Wrangler receives `CLOUDFLARE_ACCOUNT_ID` from the environment.
 
 ### Where values live
 
@@ -128,47 +128,42 @@ Secrets never go in git and never go in `wrangler.toml` / `wrangler.worker.toml`
 | `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. Also used by the Migrate workflow and by `npm run db:migrate`. |
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret. Locally: `wrangler login`, or this token in the shell. Not in `.env.deploy`. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret. Locally: gitignored `.env.deploy` (copy from `.env.deploy.example`). |
-| `VITE_API_URL` | GitHub Actions **variable**, not a secret. Locally: the environment or `.env.deploy`. Public Worker origin, no path and no trailing slash. Leave it empty until the first Worker deploy prints a `https://….workers.dev` URL. |
+| `VITE_API_URL` | Optional. Locally: the environment, `.env`, or `.env.deploy`. Public origin, no path and no trailing slash. The Deploy workflow builds with it empty so the app calls same-origin `/api`. Set it only when a build should call a specific origin, such as https://take-your-day-api.humzab.workers.dev. |
 
-Minimum Cloudflare API token permissions: **Workers Scripts Edit**, **Cloudflare Pages Edit**, **Account read**.
+The Deploy workflow no longer deploys Pages. The token still needs to be able to deploy the Worker and, when `attach_domain` is true, to look up the zone `humza.website` and `PUT /accounts/{account_id}/workers/domains`. A token that cannot attach the hostname does not fail the deploy: the step prints the API error and continues. Workers Scripts Edit and Account read cover the Worker deploy. Zone read plus Workers custom-domain edit cover the attach. The previous Pages Edit permission is unused by this workflow.
 
-### First deploy (GitHub)
+### Deploy (GitHub)
 
-The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. A push to `main`, including this merge, does not deploy.
+The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. A push to `main` does not deploy. It does not delete the Pages project.
 
 1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `DATABASE_URL` are set on `Hum2a/take-your-day`. Do not recreate them with a guessed value.
-2. Leave the `VITE_API_URL` variable unset.
-3. Actions → **Deploy** → **Run workflow** on `main`.
-4. The job deploys the Worker, then runs `printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml` so the value is not echoed. If `VITE_API_URL` is empty, the frontend build uses the `workers.dev` URL printed by that Worker deploy. Pages is deployed with `wrangler pages deploy dist --project-name take-your-day --branch main` only (no preview branch).
-5. The job curls `<origin>/api/health` and fails unless the body has `ok: true` and `database: "neon"`.
-6. Copy the printed `workers.dev` origin into the `VITE_API_URL` repository variable (and into `.env.deploy` if you deploy from a machine). Live Pages and Worker URLs stay TBD until this run finishes. This README does not contain them.
-
-### Redeploy
-
-Run the same **Deploy** workflow again. With `VITE_API_URL` set, the build uses that variable. With it still empty, the build uses the URL wrangler prints on that run.
+2. Actions → **Deploy** → **Run workflow** on the branch to ship. Input `attach_domain` defaults to true.
+3. The job builds the frontend with `VITE_API_URL` empty, then `wrangler deploy -c wrangler.worker.toml` (static assets plus the API). It runs `printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml` so the value is not echoed.
+4. If `attach_domain` is true, it looks up the zone `humza.website` and `PUT`s `take-your-day.humza.website` onto Worker `take-your-day-api`. If that fails because the hostname is still on Pages, the log prints the API error as a warning and the job continues. workers.dev still serves the app. There is no `routes` custom domain in the toml, because a failed attach there would fail `wrangler deploy`.
+5. Smoke checks hit the workers.dev URL: `/api/health` must report `ok: true` and `database: "neon"`, `/` and `/mementos` return the app HTML, `/manifest.webmanifest` and `/sw.js` return 200, and `/api/state` is read and written back only when a row already exists (the API has one fixed user, so a fresh test body would replace real state). If there is no row, the check says so and does not `PUT`. When the domain attach succeeded, the same checks run against https://take-your-day.humza.website if it resolves; a DNS or certificate failure there is a warning, not a failed job. The state check on the custom domain is a read, not a second write.
 
 From a machine, after `.env.deploy` exists and Wrangler is authenticated:
 
 ```bash
 printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml
-npm run deploy:api    # wrangler deploy -c wrangler.worker.toml
-npm run deploy:web    # build with VITE_API_URL, then pages deploy --branch main
-npm run deploy        # API, then web
+npm run deploy:web    # vite build. Empty VITE_API_URL means same-origin /api
+npm run deploy:api    # wrangler deploy -c wrangler.worker.toml (requires dist/)
+npm run deploy        # build, then Worker
 ```
 
-`deploy:web` requires `VITE_API_URL` in the environment or in `.env.deploy`. A non-empty shell value wins over the file. Do not commit `.env`, `.env.deploy`, or `.dev.vars`.
+A non-empty `VITE_API_URL` in the shell wins over `.env.deploy` and is baked into that build. Do not commit `.env`, `.env.deploy`, or `.dev.vars`. Local `npm run deploy*` does not attach the custom domain and does not delete Pages. Use the workflow for that attach.
 
 ## Env files (placeholders only)
 
 `.env.example` → `.env` (gitignored):
 
-- `VITE_API_URL` — Worker origin for local Vite, or empty for local-only mode.
+- `VITE_API_URL` — absolute API origin for local Vite, or empty so `npm run dev` stays local-only. A production build with it empty calls same-origin `/api`.
 - `DATABASE_URL` — Neon connection string for `npm run db:migrate` and `npm run db:push`.
 
 `.env.deploy.example` → `.env.deploy` (gitignored):
 
 - `CLOUDFLARE_ACCOUNT_ID`
-- `VITE_API_URL`
+- `VITE_API_URL` — optional absolute origin for a local production build. Leave empty for same-origin `/api`.
 
 ## File layout
 
@@ -191,17 +186,17 @@ take-your-day/
       logic.test.ts           # Vitest tests for that maths
       store.ts                # localStorage + optional API sync
   server/
-    src/index.ts              # Hono API (Neon when DATABASE_URL is bound, else stub)
+    src/app.ts                # Hono API (Neon when DATABASE_URL is bound, else stub)
+    src/index.ts              # Worker entry. Default export only.
     src/db.ts                 # getDb() — Neon HTTP driver
     src/db/schema.ts          # Drizzle schema (MVP + v1 + later-tier tables)
     src/db/migrations/0001_init.sql
     src/db/migrations/0002_v1.sql
     src/db/migrations/0003_later.sql  # later-tier fields/tables — apply after 0002
-  scripts/                    # deploy-api, deploy-web, db-migrate
+  scripts/                    # deploy-api, deploy-web, smoke-worker, attach-worker-domain, db-migrate
   .github/workflows/deploy.yml
   .github/workflows/migrate.yml
-  wrangler.toml               # Pages. No account_id.
-  wrangler.worker.toml        # Worker. No account_id, no DATABASE_URL.
+  wrangler.worker.toml        # Worker + static assets. No account_id, no DATABASE_URL.
   drizzle.config.ts           # needs DATABASE_URL to run
   .env.example
   .env.deploy.example
@@ -216,4 +211,5 @@ take-your-day/
 - The normalized tables (`tasks`, `confidants`, `day_logs`, and the v1 tables) are not filled by the API yet. v1 data rides inside the `user_state` JSON.
 - API routes are unit-tested with a mocked database. There is no browser e2e and no test that talks to a real Neon host.
 - Not installed or played on a real phone in this environment.
-- Live Cloudflare URLs are not known until the first Deploy workflow run.
+- The Pages project `take-your-day` is still in the account until someone deletes it after the Worker custom domain is verified. This repo does not delete it.
+- https://take-your-day.humza.website is not verified by this change. The Deploy workflow attaches it and smoke-checks it when DNS answers.
