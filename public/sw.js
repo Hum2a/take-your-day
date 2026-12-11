@@ -15,7 +15,7 @@
 // cache, which clears anything an earlier worker stored.
 const CACHE = 'take-your-day-v2'
 const LEGACY_CACHE = 'take-your-day-v1'
-const PRECACHE = ['/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png']
+const PRECACHE = ['/manifest.webmanifest', '/favicon.svg', '/icons/logo.svg', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

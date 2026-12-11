@@ -141,6 +141,25 @@ import {
 } from './components/persona/Persona'
 import { ToastStack, type Toast } from './components/Toast'
 import { ChipPicker, DatePicker, StepperPicker, TogglePicker, type PickerOption } from './components/Pickers'
+import {
+  AnimatedList,
+  BlurFade,
+  CelebrationConfetti,
+  ClickSpark,
+  ComicText,
+  HalftoneBackdrop,
+  Highlighter,
+  Marquee,
+  NoiseTexture,
+  NumberTicker,
+  OdometerCounter,
+  PersonaIcon,
+  PixelReveal,
+  ShuffleText,
+  SparklesText,
+  StarBorder,
+  type PersonaIconName,
+} from './components/effects'
 
 type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet' | 'hideout'
 
@@ -1226,20 +1245,23 @@ export default function App() {
     return id && todaysLog.completed.includes(id)
   }).length
 
-  const tabs: { key: Tab; label: string }[] = [
-    { key: 'today', label: 'Today' },
-    { key: 'mementos', label: 'Mementos' },
-    { key: 'stats', label: 'Stats' },
-    { key: 'confidants', label: 'Confidants' },
-    { key: 'calendar', label: 'Calendar' },
-    { key: 'velvet', label: 'Velvet' },
-    { key: 'hideout', label: 'Hideout' },
+  const tabs: { key: Tab; label: string; icon: PersonaIconName }[] = [
+    { key: 'today', label: 'Today', icon: 'today' },
+    { key: 'mementos', label: 'Mementos', icon: 'mementos' },
+    { key: 'stats', label: 'Stats', icon: 'stats' },
+    { key: 'confidants', label: 'Confidants', icon: 'confidants' },
+    { key: 'calendar', label: 'Calendar', icon: 'calendar' },
+    { key: 'velvet', label: 'Velvet', icon: 'velvet' },
+    { key: 'hideout', label: 'Hideout', icon: 'hideout' },
   ]
+  const tickerSeason = SEASON_INFO[seasonForDate(today)]
 
   return (
     <div className="phone">
+      <NoiseTexture />
+      <ClickSpark />
       <header className="app-header">
-        <div className="logo-mark" aria-hidden="true">★</div>
+        <img className="logo-svg" src="/icons/logo.svg" alt="" aria-hidden="true" />
         <div>
           <h1>Take Your Day</h1>
           <p className="date-line">{dayLabel(today)}</p>
@@ -1259,7 +1281,8 @@ export default function App() {
           aria-label={soundOn ? 'Turn sound off' : 'Turn sound on'}
           title={soundOn ? 'Sound on — tap to mute' : 'Sound off — tap to unmute'}
         >
-          {soundOn ? '★ ♪ Sound' : '☆ ♪ Muted'}
+          <PersonaIcon name={soundOn ? 'volume' : 'volume-x'} size={16} />
+          {soundOn ? 'Sound' : 'Muted'}
         </button>
         {session && pushEnabled && lastPushOk === false ? (
           <button
@@ -1281,12 +1304,16 @@ export default function App() {
           </span>
         )}
       </header>
-      <div className="microtype-rail" aria-hidden="true">
-        <span>
-          Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★
-          Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★ Take your day ★
-        </span>
-      </div>
+      <Marquee
+        label={`${dayLabel(today)}. ${tickerSeason.label}. Weather ${weather}. Take your day.`}
+        items={[
+          dayLabel(today),
+          tickerSeason.label,
+          `Weather: ${weather}`,
+          state.lifeStage === 'nine-to-five' ? 'Before work · Work + lunch · After work' : 'Morning · Afternoon · Evening',
+          'Take your day',
+        ]}
+      />
 
       {!session && <p className="notice">Local only, not saved to an account</p>}
 
@@ -1347,6 +1374,7 @@ export default function App() {
 
       <main>
         <GiantWord key={displayTab} word={TAB_WORDS[displayTab]} />
+        <BlurFade key={displayTab}>
         {displayTab === 'today' && (
           <TodayTab
             state={state}
@@ -1441,11 +1469,12 @@ export default function App() {
             onSeen={(c) => markSeen(c.id)}
           />
         )}
+        </BlurFade>
       </main>
 
       <footer className="app-footer">
         <button className="settings-btn" onClick={() => setShowSettings(true)}>
-          ⚙ Settings
+          <PersonaIcon name="settings" size={18} /> Settings
         </button>
         <p className="version-line">
           Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
@@ -1510,7 +1539,8 @@ export default function App() {
             onClick={() => requestTab(t.key)}
             aria-current={tab === t.key ? 'page' : undefined}
           >
-            {t.label}
+            <PersonaIcon name={t.icon} size={19} />
+            <span>{t.label}</span>
           </button>
         ))}
       </nav>
@@ -1576,8 +1606,10 @@ export default function App() {
       {rankUps.length > 0 && (
         <div className="overlay" role="dialog" aria-label="Rank up">
           <div className="rankup-card">
+            <CelebrationConfetti />
             <RankUpBurst />
             <div className="starburst" aria-hidden="true">★</div>
+            <p className="celebration-heading"><SparklesText>Rank up!</SparklesText></p>
             {rankUps.map((u) => {
               const stat = STATS.find((s) => s.key === u.key)!
               return (
@@ -1598,7 +1630,9 @@ export default function App() {
       {confidantRankUp && (
         <div className="overlay" role="dialog" aria-label="Confidant rank up">
           <div className="rankup-card">
+            <CelebrationConfetti />
             <div className="starburst" aria-hidden="true">♥</div>
+            <p className="celebration-heading"><SparklesText>Bond rank up!</SparklesText></p>
             <p>
               Your bond with <strong>{confidantRankUp.name}</strong> has grown to{' '}
               <strong>Rank {confidantRankUp.rank}</strong>!
@@ -1649,6 +1683,8 @@ export default function App() {
       {clearedTarget && (
         <div className="overlay" role="dialog" aria-label="Target cleared">
           <CallingCard eyebrow="Calling Card" message="Target cleared!">
+            <CelebrationConfetti />
+            <p className="celebration-word"><ComicText>STOLEN!</ComicText></p>
             <p>
               <strong>{clearedTarget.title}</strong> — the Palace falls.
             </p>
@@ -1664,7 +1700,9 @@ export default function App() {
       {floorCleared !== null && (
         <div className="overlay" role="dialog" aria-label="Mementos floor cleared">
           <div className="rankup-card">
+            <CelebrationConfetti />
             <div className="starburst" aria-hidden="true">✦</div>
+            <p className="celebration-heading"><SparklesText>Floor cleared!</SparklesText></p>
             <p>
               <strong>Mementos floor {floorCleared} cleared!</strong>
             </p>
@@ -1678,7 +1716,9 @@ export default function App() {
 
       {allOutAttack && (
         <Finisher word="All-Out Attack!" subline="All three slots cleared" label="All-Out Attack">
-          <p className="aoa-title">ALL-OUT ATTACK!</p>
+          <CelebrationConfetti />
+          <HalftoneBackdrop />
+          <p className="aoa-title"><ComicText>ALL-OUT ATTACK!</ComicText></p>
           <p>
             All three slots cleared. The day is yours — every single part of it.
           </p>
@@ -1703,9 +1743,10 @@ export default function App() {
         <div className="overlay" role="dialog" aria-label="New season">
           <AwakeningShell />
           <div className="awakening-card">
+            <CelebrationConfetti />
             <div className="starburst" aria-hidden="true">✦</div>
-            <p>
-              <strong>Season {newSeason} begins!</strong>
+            <p className="celebration-heading">
+              <SparklesText><ShuffleText text={`Season ${newSeason} begins!`} /></SparklesText>
             </p>
             <p className="rankup-sub">
               A new season, a carried-over head start: +{NG_PLUS_HEAD_START_XP} XP to every stat that needed it.
@@ -1952,7 +1993,7 @@ function TodayTab(props: {
       <h2>Today&apos;s plan</h2>
       <div className="season-banner">
         <strong>{seasonInfo.label}</strong> — {seasonInfo.blurb}
-        {yen > 0 && <span className="yen-badge">{nineToFive ? 'Pay ' : ''}¥{yen.toLocaleString('en-GB')}</span>}
+        {yen > 0 && <span className="yen-badge">{nineToFive ? 'Pay ' : ''}<OdometerCounter value={yen} prefix="¥" /></span>}
       </div>
       {framing && (
         <p className="life-stage-banner">
@@ -1985,9 +2026,11 @@ function TodayTab(props: {
         One activity per slot. {cleared} of 3 slots cleared
         {cleared === 3 ? ' — all slots done.' : '.'}
       </p>
-      <button className="btn-primary btn-block fill-day-btn" onClick={onFillMyDay}>
-        ✦ Fill my day
-      </button>
+      <StarBorder className="fill-day-wrap">
+        <button className="btn-primary btn-block fill-day-btn" onClick={onFillMyDay}>
+          ✦ Fill my day
+        </button>
+      </StarBorder>
       <p className="hint">
         {workToday && state.lifeStage && state.lifeStage !== 'shift-work' && state.lifeStage !== 'freelance'
           ? 'Workday shape: energising before work, light at lunch, home and admin after work. Nothing overwritten.'
@@ -1997,16 +2040,16 @@ function TodayTab(props: {
         const taskId = log.slots[slot.key]
         const task = tasks.find((t) => t.id === taskId)
         return (
-          <div key={slot.key} className="slot-card">
+          <StarBorder key={slot.key} className="slot-card">
             <div className="slot-label">{slotLabel(slot.key, state.lifeStage)}</div>
             {task ? (
               <TaskRow task={task} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />
             ) : (
               <button className="slot-empty-btn" onClick={() => onSlotAdd(slot.key)}>
-                ＋ Add to {slotLabel(slot.key, state.lifeStage)}
+                <PersonaIcon name="plus" size={17} /> Add to {slotLabel(slot.key, state.lifeStage)}
               </button>
             )}
-          </div>
+          </StarBorder>
         )
       })}
 
@@ -2350,7 +2393,7 @@ function MementosTab(props: {
             <div className="target-head">
               <strong>{target.title}</strong>
               {target.status === 'cleared' ? (
-                <span className="target-stamp">STOLEN ♥</span>
+                <span className="target-stamp"><ComicText>STOLEN!</ComicText></span>
               ) : (
                 <span className="target-date">
                   {daysUntil(todayISO(), target.date) === 0
@@ -2391,21 +2434,21 @@ function MementosTab(props: {
 
       <h3>Recurring — the depths</h3>
       {recurring.length === 0 && <p className="hint">No recurring requests. Mark a task daily or weekly when you add it.</p>}
-      {recurring.map((t) => (
-        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} />
-      ))}
+      <AnimatedList items={recurring} getKey={(t) => t.id}>
+        {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} />}
+      </AnimatedList>
 
       <h3>One-off requests</h3>
       {oneOff.length === 0 && <p className="hint">No open one-off requests.</p>}
-      {oneOff.map((t) => (
-        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} />
-      ))}
+      <AnimatedList items={oneOff} getKey={(t) => t.id}>
+        {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} />}
+      </AnimatedList>
       {done.length > 0 && (
         <>
           <h3>Cleared</h3>
-          {done.map((t) => (
-            <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />
-          ))}
+          <AnimatedList items={done} getKey={(t) => t.id}>
+            {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />}
+          </AnimatedList>
         </>
       )}
       <AddTaskForm key={taskFormKey} state={state} onAdd={onAdd} preset={taskFormPreset} />
@@ -2476,7 +2519,7 @@ function TaskRow(props: {
   return (
     <div className={`task-row ${task.done ? 'done' : ''} ${blocked ? 'blocked' : ''}`} id={`task-${task.id}`}>
       <div className="task-main">
-        <strong>{task.title}</strong>
+        <strong>{task.done ? <Highlighter>{task.title}</Highlighter> : task.title}</strong>
         <span className="task-meta">
           {statLabels} · +{xp} XP{rainBonus ? ' +1 rain' : ''}{task.difficulty === 'hard' ? ' (hard)' : ''}
           {confidant ? ` · ♥ ${confidant.name}` : ''}
@@ -2495,7 +2538,7 @@ function TaskRow(props: {
           <button className="btn-ghost btn-small" onClick={() => onUndo(task)}>Undo</button>
         ) : (
           <button className="btn-primary btn-small" disabled={blocked} onClick={() => onComplete(task)}>
-            {blocked ? 'Rained off' : 'Complete'}
+            {blocked ? 'Rained off' : <><PersonaIcon name="check" size={16} /> Complete</>}
           </button>
         )}
         {!task.done && onSlot && (
@@ -2504,7 +2547,7 @@ function TaskRow(props: {
             onClick={() => onSlot(task)}
             title="Put this in today's first free slot"
           >
-            ＋ Slot
+            <PersonaIcon name="plus" size={15} /> Slot
           </button>
         )}
         {onDelete && (
@@ -2711,7 +2754,7 @@ function StatsTab(props: {
       <p className="hint">10 XP per rank, up to Rank 5. Normal tasks give +1 XP, hard tasks +2. Rainy indoor tasks +1.</p>
       <div className="season-banner">
         <strong>Season {seasonNumber}</strong> — {SEASON_INFO[seasonForDate(todayISO())].blurb}
-        {yen > 0 && <span className="yen-badge">¥{yen.toLocaleString('en-GB')}</span>}
+        {yen > 0 && <span className="yen-badge"><NumberTicker value={yen} prefix="¥" /></span>}
       </div>
       {STATS.map((s) => {
         const xp = state.xp[s.key]
@@ -2729,7 +2772,7 @@ function StatsTab(props: {
               <div className="xp-fill" style={{ width: rank >= 5 ? '100%' : `${pct}%` }} />
             </div>
             <p className="stat-xp">
-              {xp} XP{rank < 5 ? ` · ${toNext} XP to Rank ${rank + 1}` : ' · MAX RANK'}
+              <NumberTicker value={xp} suffix=" XP" />{rank < 5 ? ` · ${toNext} XP to Rank ${rank + 1}` : ' · MAX RANK'}
             </p>
             {rank < 5 && <p className="stat-xp">Next rank unlocks: {STAT_UNLOCKS[s.key][rank + 1]}</p>}
           </div>
@@ -2761,7 +2804,7 @@ function StatsTab(props: {
           {dayLabel(selectedDay.date)} —{' '}
           {selectedDay.xp === 0
             ? 'no XP that day. A rest day, not a failure.'
-            : `${selectedDay.xp} XP · ${selectedDay.tasks} task${selectedDay.tasks === 1 ? '' : 's'} finished`}
+            : <><NumberTicker value={selectedDay.xp} suffix=" XP" />{` · ${selectedDay.tasks} task${selectedDay.tasks === 1 ? '' : 's'} finished`}</>}
         </p>
       )}
 
@@ -3193,7 +3236,7 @@ function CalendarTab(props: {
               aria-label={dayLabel(iso)}
               onClick={() => onSelect(iso)}
             >
-              <span>{Number(iso.slice(-2))}</span>
+              <span>{isToday ? <Highlighter type="circle">{Number(iso.slice(-2))}</Highlighter> : Number(iso.slice(-2))}</span>
               {completedCount > 0 && <span className="cal-dot" aria-label={`${completedCount} tasks done`}>●</span>}
               {cleared && <span className="cal-star" aria-label="All slots cleared">★</span>}
               {hasDeadline && <span className="cal-deadline" aria-label="Deadline">◆</span>}
@@ -3206,7 +3249,7 @@ function CalendarTab(props: {
       <p className="cal-legend" aria-label="Calendar legend">
         <span>● Done</span> <span>★ All slots cleared</span> <span>◆ Deadline</span> <span>✦ Event</span> <span>☂ Rainy</span>
       </p>
-      <div className="day-detail">
+      <BlurFade key={selectedDay} className="day-detail">
         <h3>{dayLabel(selectedDay)}</h3>
         {selectedDay >= todayISO() ? (
           <WeatherPicker weather={selectedWeather} onPick={(w) => onWeather(selectedDay, w)} />
@@ -3238,7 +3281,7 @@ function CalendarTab(props: {
             ))}
           </ul>
         )}
-      </div>
+      </BlurFade>
 
       {overdue.length > 0 && (
         <>
@@ -3401,10 +3444,11 @@ function VelvetTab(props: {
   }
 
   return (
-    <section className="velvet-theme">
+    <section className="velvet-theme halftone-host">
+      <HalftoneBackdrop />
       <h2>The Velvet Room</h2>
       <div className="velvet-card">
-        <p className="velvet-quote">“{tip}”</p>
+        <p className="velvet-quote">“<ShuffleText text={tip} />”</p>
         <p className="task-meta">— the attendant, probably. (These words are ours, not Atlus&apos;s.)</p>
       </div>
 
@@ -3464,9 +3508,11 @@ function VelvetTab(props: {
             <h3>Fused routines</h3>
             <FusionStamp key={fused.length}>FUSED!</FusionStamp>
           </div>
-          {fused.map((t) => (
-            <p key={t.id} className="task-meta">✦ {t.title} — daily, {t.stats.map(statLabel).join(' + ')}</p>
-          ))}
+          <PixelReveal triggerKey={fused.length}>
+            <AnimatedList items={fused} getKey={(t) => t.id}>
+              {(t) => <p className="task-meta">✦ {t.title} — daily, {t.stats.map(statLabel).join(' + ')}</p>}
+            </AnimatedList>
+          </PixelReveal>
         </>
       )}
 
@@ -3476,8 +3522,9 @@ function VelvetTab(props: {
         rebuilding it — it comes back as a fresh open request.
       </p>
       {compendium.length === 0 && <p className="hint">Nothing in the Compendium yet. Finish a request and it will be recorded here.</p>}
-      {compendium.map((entry) => (
-        <div key={entry.key} className="task-row">
+      <AnimatedList items={compendium} getKey={(entry) => entry.key}>
+        {(entry) => (
+        <div className="task-row">
           <div className="task-main">
             <strong>{entry.title}</strong>
             <span className="task-meta">
@@ -3492,7 +3539,8 @@ function VelvetTab(props: {
             Summon
           </button>
         </div>
-      ))}
+        )}
+      </AnimatedList>
       <p className="hint">
         The Compendium grows on its own. You never add to it by hand — finishing things is what fills it.
       </p>
@@ -3545,7 +3593,7 @@ function HideoutTab(props: {
             ? `${needsAttention} ${needsAttention === 1 ? 'person needs' : 'people need'} a reach-out. `
             : 'Nobody is waiting on you. '}
           {closeToRank > 0 ? `${closeToRank} close to ranking up.` : ''}
-          {yen > 0 ? ` ¥${yen.toLocaleString('en-GB')} in the pocket.` : ''}
+          {yen > 0 ? <> <OdometerCounter value={yen} prefix="¥" /> in the pocket.</> : ''}
         </p>
         {suggestion && (
           <p className="hint">
@@ -3559,8 +3607,9 @@ function HideoutTab(props: {
       </div>
 
       {rows.length === 0 && <p className="hint">No crew yet. Add a Confidant and they will gather here.</p>}
-      {rows.map(({ c, days, stale, close }) => (
-        <div key={c.id} className={`task-row ${stale ? 'stale-row' : ''}`}>
+      <AnimatedList items={rows} getKey={({ c }) => c.id}>
+        {({ c, days, stale, close }) => (
+        <div className={`task-row ${stale ? 'stale-row' : ''}`}>
           <div className="task-main">
             <strong>{c.name}</strong>
             <span className="task-meta">
@@ -3579,7 +3628,8 @@ function HideoutTab(props: {
             </button>
           </div>
         </div>
-      ))}
+        )}
+      </AnimatedList>
     </section>
   )
 }
