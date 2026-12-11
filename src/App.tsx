@@ -56,13 +56,21 @@ import {
 import {
   checkApi,
   exportJSON,
+  fetchAuthConfig,
+  fetchSession,
+  hasUserData,
   isOnboarded,
   loadLocal,
   markOnboarded,
   pullFromApi,
   pushToApi,
+  requestMagicLink,
+  sameState,
   saveLocal,
+  signOutAccount,
+  startGoogleSignIn,
   validateImport,
+  type AuthUser,
   type SyncStatus,
 } from './lib/store'
 import { loadSoundEnabled, playSound, saveSoundEnabled, sound } from './lib/sound'
@@ -233,6 +241,16 @@ export default function App() {
     )
   }
   const [sync, setSync] = useState<SyncStatus>('local')
+  const [apiUp, setApiUp] = useState(false)
+  const [session, setSession] = useState<AuthUser | null>(null)
+  const [googleOn, setGoogleOn] = useState(false)
+  const [magicLinkOn, setMagicLinkOn] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [accountPrompt, setAccountPrompt] = useState<null | 'upload' | 'conflict'>(null)
+  const [signInEmail, setSignInEmail] = useState('')
+  const [signInNote, setSignInNote] = useState('')
+  const [signInBusy, setSignInBusy] = useState(false)
+  const pendingRemote = useRef<AppState | null>(null)
   // The badge must reflect the last push, not just the health check:
   // null = no push attempted yet, true = last push worked, false = it
   // failed (badge becomes a retry button).
@@ -256,6 +274,11 @@ export default function App() {
   // Scroll the newest task into view after adding it.
   const [lastAddedTaskId, setLastAddedTaskId] = useState<string | null>(null)
   const stateRef = useRef(state)
+  const pushEnabledRef = useRef(false)
+  const lastPushOkRef = useRef<boolean | null>(null)
+  const bootEpoch = useRef(0)
+  pushEnabledRef.current = pushEnabled
+  lastPushOkRef.current = lastPushOk
   useEffect(() => {
     stateRef.current = state
   })
@@ -317,7 +340,8 @@ export default function App() {
     floorCleared !== null ||
     allOutAttack !== null ||
     newSeason !== null ||
-    confirmDelete !== null
+    confirmDelete !== null ||
+    accountPrompt !== null
 
   useEffect(() => {
     if (!overlayOpen) return
@@ -333,6 +357,7 @@ export default function App() {
   }, [overlayOpen])
 
   function closeTopOverlay() {
+    if (accountPrompt) return setAccountPrompt(null)
     if (newSeason !== null) return setNewSeason(null)
     if (allOutAttack) return setAllOutAttack(null)
     if (floorCleared !== null) return setFloorCleared(null)
@@ -343,79 +368,132 @@ export default function App() {
     if (confirmDelete) return setConfirmDelete(null)
   }
 
-  // Persist locally on every change; best-effort push to the API. The
-  // push result is recorded — the badge shows it, it is not ignored.
+  // Persist locally on every change. Push only after sign-in reconciliation.
+  // The push result is recorded — the badge shows it, it is not ignored.
   useEffect(() => {
     saveLocal(state)
-    if (sync === 'synced') {
+    if (pushEnabled) {
       void pushToApi(state).then((ok) => setLastPushOk(ok))
     }
-  }, [state, sync])
+  }, [state, pushEnabled])
 
-  // On first load, check whether an API is configured and reachable.
-  // Also re-check whenever the tab becomes visible again, so a network
-  // blip recovers in-session instead of waiting for a reload.
+  // Health, then session. Signed out stays on localStorage and does not upload.
+  // A newer boot or a sign-out invalidates an in-flight reconciliation.
+  async function reconcileAccount() {
+    const epoch = ++bootEpoch.current
+    const stale = () => bootEpoch.current !== epoch
+    const status = await checkApi()
+    if (stale()) return
+    if (status !== 'synced') {
+      setApiUp(false)
+      setSync(status)
+      setSession(null)
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    setApiUp(true)
+    const [who, config] = await Promise.all([fetchSession(), fetchAuthConfig()])
+    if (stale()) return
+    setMagicLinkOn(config.magicLink)
+    setGoogleOn(config.google)
+    setSession(who)
+    if (!who) {
+      setSync('local')
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    const remote = await pullFromApi()
+    if (stale()) return
+    const local = stateRef.current
+    if (remote.kind === 'unavailable') {
+      setSync('offline')
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    if (remote.kind === 'ok') {
+      if (hasUserData(local) && !sameState(local, remote.state)) {
+        pendingRemote.current = remote.state
+        setAccountPrompt('conflict')
+        setSync('synced')
+        setPushEnabled(false)
+        pushEnabledRef.current = false
+        return
+      }
+      setState({ ...emptyState(), ...remote.state })
+      setPushEnabled(true)
+      pushEnabledRef.current = true
+      setSync('synced')
+      return
+    }
+    if (hasUserData(local)) {
+      setAccountPrompt('upload')
+      setSync('synced')
+      setPushEnabled(false)
+      pushEnabledRef.current = false
+      return
+    }
+    setPushEnabled(true)
+    pushEnabledRef.current = true
+    setSync('synced')
+  }
+
+  // Coming back to the tab retries a failed push; it does not overwrite state.
   useEffect(() => {
     let cancelled = false
-    async function refresh() {
-      const status = await checkApi()
-      if (cancelled) return
-      setSync(status)
-      if (status === 'synced') {
-        // If the last push failed, a fresh connection is a chance to retry.
-        if (lastPushOk === false) {
-          const ok = await pushToApi(stateRef.current)
-          if (cancelled) return
-          setLastPushOk(ok)
-        }
-        const remote = await pullFromApi()
-        if (cancelled || !remote?.createdAt) return
-        setState((cur) => {
-          // Remote wins only if it is newer — and never when the remote
-          // is empty while this device holds real data (a newer-but-empty
-          // remote, e.g. another device's first launch, must not clobber
-          // local progress; the next push sends the local data up instead).
-          const localHasData =
-            cur.tasks.length > 0 ||
-            cur.confidants.length > 0 ||
-            Object.values(cur.xp).some((v) => v > 0)
-          const remoteEmpty =
-            (remote.tasks ?? []).length === 0 &&
-            (remote.confidants ?? []).length === 0 &&
-            Object.values(remote.xp ?? {}).every((v) => v === 0)
-          if (remote.createdAt >= cur.createdAt && !(localHasData && remoteEmpty)) {
-            return { ...emptyState(), ...remote }
-          }
-          return cur
-        })
-      }
-    }
-    void refresh()
+    void reconcileAccount()
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void refresh()
+      if (document.visibilityState !== 'visible') return
+      void (async () => {
+        const status = await checkApi()
+        if (cancelled) return
+        if (status !== 'synced') {
+          setApiUp(false)
+          setSync(status)
+          return
+        }
+        setApiUp(true)
+        if (!pushEnabledRef.current) return
+        setSync('synced')
+        if (lastPushOkRef.current === false) {
+          const ok = await pushToApi(stateRef.current)
+          if (!cancelled) setLastPushOk(ok)
+        }
+      })()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
+      bootEpoch.current += 1
       document.removeEventListener('visibilitychange', onVisible)
     }
-    // lastPushOk is read here on purpose: a failed push is retried when
-    // the connection comes back. It is not a dependency — the push inside
-    // would otherwise re-trigger this effect in a loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   /** Manual sync retry, from the badge or the offline notice. */
   async function retrySync() {
     const status = await checkApi()
-    setSync(status)
-    if (status === 'synced') {
-      const ok = await pushToApi(stateRef.current)
-      setLastPushOk(ok)
-      pushToast(ok ? 'Synced' : 'Still offline — saved on this device')
-    } else {
+    if (status !== 'synced') {
+      setApiUp(false)
+      setSync(status === 'local' ? 'local' : 'offline')
       pushToast('Still offline — saved on this device')
+      return
     }
+    setApiUp(true)
+    if (!session) {
+      setSync('local')
+      pushToast('Server is back. Sign in to save to an account.')
+      return
+    }
+    if (!pushEnabled) {
+      await reconcileAccount()
+      return
+    }
+    const ok = await pushToApi(stateRef.current)
+    setLastPushOk(ok)
+    setSync('synced')
+    pushToast(ok ? 'Synced' : 'Still offline — saved on this device')
   }
 
   /** Onboarding choices. */
@@ -790,6 +868,29 @@ export default function App() {
     playSound('back')
   }
 
+  async function submitMagicLink(event: { preventDefault(): void }) {
+    event.preventDefault()
+    const email = signInEmail.trim()
+    if (!email || signInBusy) return
+    setSignInBusy(true)
+    setSignInNote('')
+    const ok = await requestMagicLink(email)
+    setSignInBusy(false)
+    setSignInNote(ok ? 'Check your email for a sign-in link.' : 'Could not send the sign-in email.')
+  }
+
+  async function signOut() {
+    bootEpoch.current += 1
+    pushEnabledRef.current = false
+    setPushEnabled(false)
+    setAccountPrompt(null)
+    setSession(null)
+    setLastPushOk(null)
+    setSync('local')
+    setSignInNote('')
+    await signOutAccount()
+  }
+
   // --- Deletes: two taps (delete button, then confirm), never silent.
   // Deleting never claws back XP or yen — see logic.ts.
   function askDelete(title: string, message: string, onConfirm: () => void) {
@@ -973,7 +1074,7 @@ export default function App() {
         >
           {soundOn ? '♪ Sound' : '♪ Muted'}
         </button>
-        {sync === 'synced' && lastPushOk === false ? (
+        {session && pushEnabled && lastPushOk === false ? (
           <button
             className="sync-badge sync-push-failed"
             onClick={() => void retrySync()}
@@ -982,8 +1083,14 @@ export default function App() {
             Saved here — tap to retry sync
           </button>
         ) : (
-          <span className={`sync-badge sync-${sync}`} title="Sync status">
-            {sync === 'synced' ? 'Synced' : sync === 'offline' ? 'Local mode — not synced' : 'Local mode'}
+          <span className={`sync-badge sync-${session && pushEnabled ? 'synced' : sync}`} title="Sync status">
+            {session && pushEnabled
+              ? 'Synced'
+              : sync === 'offline'
+                ? 'Local mode — not synced'
+                : session
+                  ? 'Signed in'
+                  : 'Local only'}
           </span>
         )}
       </header>
@@ -994,6 +1101,8 @@ export default function App() {
         </span>
       </div>
 
+      {!session && <p className="notice">Local only, not saved to an account</p>}
+
       {sync === 'offline' && (
         <p className="notice">
           The server is configured but unreachable right now, so everything is saved on this device only. It will keep
@@ -1002,6 +1111,51 @@ export default function App() {
             Retry sync
           </button>
         </p>
+      )}
+
+      {session && (
+        <p className="account-line">
+          <span>Signed in as {session.email}</span>
+          <button type="button" className="btn-ghost" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </p>
+      )}
+
+      {!session && apiUp && (magicLinkOn || googleOn) && (
+        <form className="form-card auth-card" onSubmit={(event) => void submitMagicLink(event)}>
+          <h2>Sign in</h2>
+          {magicLinkOn && (
+            <label>
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                value={signInEmail}
+                onChange={(event) => setSignInEmail(event.target.value)}
+                required
+              />
+            </label>
+          )}
+          <div className="auth-actions">
+            {magicLinkOn && (
+              <button type="submit" className="btn-primary" disabled={signInBusy}>
+                Email me a sign-in link
+              </button>
+            )}
+            {googleOn && (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={signInBusy}
+                onClick={() => void startGoogleSignIn()}
+              >
+                Continue with Google
+              </button>
+            )}
+          </div>
+          {signInNote && <p className="hint">{signInNote}</p>}
+        </form>
       )}
 
       <main>
@@ -1159,6 +1313,64 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {accountPrompt && (
+        <div className="overlay" role="dialog" aria-label="Save this device to your account">
+          <div className="rankup-card">
+            {accountPrompt === 'upload' ? (
+              <>
+                <h2>Save this device?</h2>
+                <p>This account has no saved days yet. Upload this device's copy, or keep it on this device only.</p>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    setAccountPrompt(null)
+                    setPushEnabled(true)
+                  }}
+                >
+                  Save to account
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setAccountPrompt(null)}>
+                  Not now
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>This account already has days</h2>
+                <p>Use the copy saved to the account, or replace it with this device. Nothing changes until you choose.</p>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const remote = pendingRemote.current
+                    pendingRemote.current = null
+                    if (remote) setState({ ...emptyState(), ...remote })
+                    setAccountPrompt(null)
+                    setPushEnabled(true)
+                  }}
+                >
+                  Use account
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    pendingRemote.current = null
+                    setAccountPrompt(null)
+                    setPushEnabled(true)
+                  }}
+                >
+                  Replace with this device
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setAccountPrompt(null)}>
+                  Not now
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {rankUps.length > 0 && (
         <div className="overlay" role="dialog" aria-label="Rank up">

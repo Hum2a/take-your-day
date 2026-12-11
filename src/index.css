@@ -169,6 +169,17 @@ section { margin-bottom: 1rem; position: relative; }
 .sync-synced { color: #8dff9e; border-color: #8dff9e; }
 .sync-local, .sync-offline { color: #ffd400; border-color: #ffd400; }
 
+.account-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  margin: 0.75rem 1rem 0; font-size: 0.85rem;
+}
+.account-line span { min-width: 0; overflow-wrap: anywhere; }
+.account-line .btn-ghost { flex: none; }
+.auth-card { margin: 0.75rem 1rem 0; }
+.auth-card h2 { margin: 0 0 0.6rem; font-size: 1.1rem; text-transform: uppercase; }
+.auth-actions { display: flex; flex-direction: column; gap: 0.5rem; }
+.auth-actions .btn-primary, .auth-actions .btn-ghost { width: 100%; }
+
 /* Sound toggle in the header — same pill language as the sync badge. */
 .sound-btn {
   font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;

@@ -7,7 +7,7 @@
 // If the API is unreachable, everything keeps working locally and the UI says so.
 // Nothing here throws when offline — a failed sync is a status, not an error.
 
-import { emptyState, type AppState, type Confidant, type Task } from './types'
+import { DEFAULT_LOCATIONS, emptyState, type AppState, type Confidant, type Task } from './types'
 
 const STORAGE_KEY = 'take-your-day:v1'
 
@@ -98,13 +98,137 @@ export function clearOnboardedForTest(): void {
 /** 'local' = Vite dev with no API URL, 'synced' = health returned ok, 'offline' = API configured but unreachable. */
 export type SyncStatus = 'local' | 'synced' | 'offline'
 
+const credentials = { credentials: 'include' as const }
+
+export type AuthUser = { id: string; email: string; name: string }
+
+export type RemoteState =
+  | { kind: 'missing' }
+  | { kind: 'ok'; state: AppState }
+  | { kind: 'unavailable' }
+
+const DEFAULT_LOCATION_IDS = new Set(DEFAULT_LOCATIONS.map((location) => location.id))
+
+function sortValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortValue)
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, sortValue(record[key])]))
+  }
+  return value
+}
+
+/** Key order does not count as a difference. Postgres jsonb may reorder keys. */
+export function sameState(a: AppState, b: AppState): boolean {
+  return JSON.stringify(sortValue(a)) === JSON.stringify(sortValue(b))
+}
+
+/** True when this device has something worth asking about before upload. */
+export function hasUserData(state: AppState): boolean {
+  const xpAny = Object.values(state.xp).some((value) => value !== 0)
+  const customLocation = (state.locations ?? []).some((location) => !DEFAULT_LOCATION_IDS.has(location.id))
+  return (
+    state.tasks.length > 0 ||
+    state.confidants.length > 0 ||
+    state.deadlines.length > 0 ||
+    state.targets.length > 0 ||
+    state.targetSteps.length > 0 ||
+    state.downtime.length > 0 ||
+    (state.jobs?.length ?? 0) > 0 ||
+    (state.events?.length ?? 0) > 0 ||
+    (state.yen ?? 0) > 0 ||
+    (state.seasonsCompleted ?? 0) > 0 ||
+    Object.keys(state.days).length > 0 ||
+    customLocation ||
+    xpAny
+  )
+}
+
 export async function checkApi(): Promise<SyncStatus> {
   if (API_URL === undefined) return 'local'
   try {
-    const res = await fetch(`${API_URL}/api/health`, { signal: AbortSignal.timeout(3000) })
-    return res.ok ? 'synced' : 'offline'
+    const res = await fetch(`${API_URL}/api/health`, { ...credentials, signal: AbortSignal.timeout(3000) })
+    if (!res.ok) return 'offline'
+    const body = (await res.json()) as { ok?: boolean; service?: string }
+    return body.ok === true && body.service === 'take-your-day' ? 'synced' : 'offline'
   } catch {
     return 'offline'
+  }
+}
+
+export async function fetchAuthConfig(): Promise<{ magicLink: boolean; google: boolean }> {
+  if (API_URL === undefined) return { magicLink: false, google: false }
+  try {
+    const res = await fetch(`${API_URL}/api/auth/config`, { ...credentials, signal: AbortSignal.timeout(3000) })
+    if (!res.ok) return { magicLink: false, google: false }
+    const body = (await res.json()) as { magicLink?: boolean; google?: boolean }
+    return { magicLink: body.magicLink !== false, google: body.google === true }
+  } catch {
+    return { magicLink: false, google: false }
+  }
+}
+
+export async function fetchSession(): Promise<AuthUser | null> {
+  if (API_URL === undefined) return null
+  try {
+    const res = await fetch(`${API_URL}/api/auth/get-session`, { ...credentials, signal: AbortSignal.timeout(5000) })
+    if (!res.ok) return null
+    const body = (await res.json()) as { user?: { id?: string; email?: string; name?: string } } | null
+    if (!body?.user?.id || !body.user.email) return null
+    return { id: body.user.id, email: body.user.email, name: body.user.name ?? '' }
+  } catch {
+    return null
+  }
+}
+
+export async function requestMagicLink(email: string): Promise<boolean> {
+  if (API_URL === undefined) return false
+  try {
+    const res = await fetch(`${API_URL}/api/auth/sign-in/magic-link`, {
+      method: 'POST',
+      ...credentials,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, callbackURL: '/' }),
+      signal: AbortSignal.timeout(8000),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function startGoogleSignIn(): Promise<boolean> {
+  if (API_URL === undefined) return false
+  try {
+    const res = await fetch(`${API_URL}/api/auth/sign-in/social`, {
+      method: 'POST',
+      ...credentials,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'google', callbackURL: '/' }),
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!res.ok) return false
+    const body = (await res.json()) as { url?: string }
+    if (!body.url) return false
+    window.location.assign(body.url)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function signOutAccount(): Promise<void> {
+  if (API_URL === undefined) return
+  try {
+    await fetch(`${API_URL}/api/auth/sign-out`, {
+      method: 'POST',
+      ...credentials,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(5000),
+    })
+  } catch {
+    // The local session indicator still clears.
   }
 }
 
@@ -113,6 +237,7 @@ export async function pushToApi(state: AppState): Promise<boolean> {
   try {
     const res = await fetch(`${API_URL}/api/state`, {
       method: 'PUT',
+      ...credentials,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(state),
       signal: AbortSignal.timeout(5000),
@@ -123,13 +248,14 @@ export async function pushToApi(state: AppState): Promise<boolean> {
   }
 }
 
-export async function pullFromApi(): Promise<AppState | null> {
-  if (API_URL === undefined) return null
+export async function pullFromApi(): Promise<RemoteState> {
+  if (API_URL === undefined) return { kind: 'unavailable' }
   try {
-    const res = await fetch(`${API_URL}/api/state`, { signal: AbortSignal.timeout(5000) })
-    if (!res.ok) return null
-    return (await res.json()) as AppState
+    const res = await fetch(`${API_URL}/api/state`, { ...credentials, signal: AbortSignal.timeout(5000) })
+    if (res.status === 404) return { kind: 'missing' }
+    if (!res.ok) return { kind: 'unavailable' }
+    return { kind: 'ok', state: (await res.json()) as AppState }
   } catch {
-    return null
+    return { kind: 'unavailable' }
   }
 }
