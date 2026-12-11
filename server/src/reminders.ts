@@ -454,6 +454,25 @@ function planRow(
   }
 }
 
+function roundRobin<T>(lists: T[][]): T[] {
+  const indexes = lists.map(() => 0)
+  const queued: T[] = []
+  let progressed = true
+  while (progressed) {
+    progressed = false
+    for (let index = 0; index < lists.length; index += 1) {
+      const list = lists[index] ?? []
+      const cursor = indexes[index] ?? 0
+      const item = list[cursor]
+      if (!item) continue
+      indexes[index] = cursor + 1
+      queued.push(item)
+      progressed = true
+    }
+  }
+  return queued
+}
+
 function logResult(result: 'sent' | 'failed', item: PlannedSend): void {
   const line = JSON.stringify({
     reminder: result,
@@ -505,14 +524,14 @@ export async function deliverReminders(options: {
     list.push(item)
     pendingByUser.set(item.userId, list)
   }
-  const queued: PlannedSend[] = []
-  for (const userId of selectDueUserIds([...pendingByUser.keys()], options.now)) {
-    queued.push(...(pendingByUser.get(userId) ?? []))
+  const selected = selectDueUserIds([...pendingByUser.keys()], options.now)
+  const queued = roundRobin(selected.map((userId) => pendingByUser.get(userId) ?? []))
+  const batch = queued.slice(0, REMINDER_SEND_BATCH)
+  const deferred = pending.length - batch.length
+  if (deferred > 0) {
+    console.log(JSON.stringify({ reminder: 'deferred', reason: 'batch', waiting: deferred }))
   }
-  if (queued.length > REMINDER_SEND_BATCH) {
-    console.log(JSON.stringify({ reminder: 'deferred', reason: 'batch', waiting: queued.length - REMINDER_SEND_BATCH }))
-  }
-  for (const item of queued.slice(0, REMINDER_SEND_BATCH)) {
+  for (const item of batch) {
     const key: SendKey = {
       userId: item.userId,
       itemKind: item.kind,

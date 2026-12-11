@@ -546,6 +546,48 @@ describe('delivery', () => {
     })
     expect(sent).toEqual(['due@example.com'])
   })
+
+  it('round-robins the send budget so one user does not take every slot', async () => {
+    const now = new Date('2026-01-15T08:00:00.000Z')
+    const many = Array.from({ length: REMINDER_SEND_BATCH }, (_, index) => task({ id: `a${index}`, title: `A ${index}`, date: '2026-01-15' }))
+    const candidate = (userId: string, email: string, tasks: Task[]) => ({
+      userId,
+      accountEmail: email,
+      settings: { emailEnabled: true, email: null, timezone: 'Europe/London', morningTime: '08:00', eveningTime: '20:00' },
+      state: stateFor(tasks),
+      reminders: tasks.map((item) => ({ userId, itemKind: 'task' as const, itemId: item.id, reminder: 'morning-of' as const })),
+    })
+    const sent: string[] = []
+    const store: ReminderStore = {
+      async getSettings() { return candidate('a', 'a@example.com', many).settings },
+      async saveSettings() {},
+      async listItemReminders() { return [] },
+      async setItemReminder() {},
+      async claimSend() { return true },
+      async markSent() {},
+      async markFailed() {},
+      async takeTestSlot() { return true },
+      async listDueCandidates() {
+        return [
+          candidate('user-a', 'a@example.com', many),
+          candidate('user-b', 'b@example.com', [task({ id: 'b1', title: 'B only', date: '2026-01-15' })]),
+        ]
+      },
+      async listClaimed() { return [] },
+    }
+    await deliverReminders({
+      now,
+      store,
+      appOrigin: ORIGIN,
+      secret: SECRET,
+      send: async (email) => {
+        sent.push(email.to)
+      },
+    })
+    expect(sent).toHaveLength(REMINDER_SEND_BATCH)
+    expect(sent.filter((to) => to === 'b@example.com')).toEqual(['b@example.com'])
+    expect(sent.filter((to) => to === 'a@example.com')).toHaveLength(REMINDER_SEND_BATCH - 1)
+  })
 })
 
 describe('reminder API', () => {
@@ -774,8 +816,8 @@ describe('reminder API', () => {
       '/api/reminders/unsubscribe',
       {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: '%',
+        headers: { 'content-type': 'multipart/form-data; boundary=----not-a-real-boundary' },
+        body: 'this is not a multipart body',
       },
       AUTH_ENV,
     )

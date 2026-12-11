@@ -40,7 +40,8 @@ BETTER_AUTH_URL = "https://take-your-day.humza.website"
 # Free-plan cron CPU time is 10 ms, and a cron has 50 subrequests. Waiting on
 # Neon and Resend is not CPU. Each tick starts at most 8 users who are already
 # inside the send window, and at most 12 sends. That is a budget, not a
-# measurement. The rest wait for a later quarter-hour.
+# measurement. The rest stay eligible on a later quarter-hour while their
+# send window remains open. One user's items do not take the whole send budget.
 # The handler claims each reminder before it sends, and skips the run when
 # RESEND_API_KEY or BETTER_AUTH_SECRET is missing.
 [triggers]
