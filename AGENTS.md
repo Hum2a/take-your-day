@@ -102,7 +102,7 @@ Settings → Sound has the picker plus per-pack preview taps
 
 ## Version
 
-The app is **v1.0.0** (the planned 0.1.0 step was skipped at the owner's call); semver from here (patch for fixes, minor for features). Keep `version` in `package.json` (and the lockfile root entries — `npm version <x> --no-git-tag-version` does both) and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer and Settings → What's new / About show "Take Your Day vX · <active theme> theme" via `versionLabel` in `src/lib/release.ts`. Do not touch the Worker's `/api/health` version string — that is infra.
+The app is **v1.0.0** (the planned 0.1.0 step was skipped at the owner's call); semver from here (patch for fixes, minor for features). Keep `version` in `package.json` (and the lockfile root entries — `npm version <x> --no-git-tag-version` does both) and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer and Settings → What's new / About show "Take Your Day vX · <active theme> theme" via `versionLabel` in `src/lib/release.ts`. `GET /api/health` reads that same `package.json` version; do not hardcode a second string in the Worker.
 
 ## What's new celebration
 

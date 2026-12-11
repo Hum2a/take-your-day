@@ -20,9 +20,8 @@ and in `APP_VERSION` in `src/lib/themes.ts` — keep the two in sync — and is
 shown in the footer as "Take Your Day v1.0.0 · Persona 5 theme" (or the
 active theme's label) and in **Settings → What's new / About**. First open
 after an update shows a one-time what's-new celebration, once per device
-(`src/lib/release.ts`). Full history: [`CHANGELOG.md`](CHANGELOG.md). The
-Worker's `/api/health` version string is separate infra and is not this
-number.
+(`src/lib/release.ts`). Full history: [`CHANGELOG.md`](CHANGELOG.md).
+`GET /api/health` reports the same `package.json` version.
 
 ## Themes
 

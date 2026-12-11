@@ -134,6 +134,7 @@ describe('stub path (no DATABASE_URL binding)', () => {
       ok: true,
       service: 'take-your-day',
       database: 'local-memory-stub',
+      version: '1.0.0',
     })
     expect(getDb).not.toHaveBeenCalled()
   })
