@@ -118,7 +118,15 @@ import {
   type ReminderKind,
   type ReminderLoadState,
 } from './lib/reminders'
-import { APP_VERSION, CURRENT_THEME, PLANNED_THEMES } from './lib/themes'
+import {
+  APP_VERSION,
+  loadThemeId,
+  PLANNED_THEMES,
+  saveThemeId,
+  THEME_OPTIONS,
+  themeForId,
+  type ThemeId,
+} from './lib/themes'
 import {
   addDaysISO,
   daysUntil,
@@ -325,6 +333,25 @@ export default function App() {
     }, today)
   })
   const [tab, setTab] = useState<Tab>('today')
+  // Theme (Persona 5 default / Persona 3): persisted in its own
+  // localStorage key, never in the synced AppState, and applied as
+  // data-theme on <html> so the CSS token sets scope per theme.
+  const [themeId, setThemeId] = useState<ThemeId>(() => loadThemeId())
+  const activeTheme = themeForId(themeId)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = themeId
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', themeForId(themeId).chromeColor)
+  }, [themeId])
+
+  function chooseTheme(next: ThemeId) {
+    setThemeId(next)
+    saveThemeId(next)
+    playSound('menuBlip')
+    pushToast(`${themeForId(next).label} on`)
+  }
   // Comic-panel-wipe tab transition (comic-panel-wipe specimen): the
   // rendered tab only swaps while the panels cover the screen. The full
   // wipe plays once per session; after that it is a quick flash, and a
@@ -360,10 +387,13 @@ export default function App() {
     }
     const first = navigations.current === 0
     navigations.current++
-    const swapMs = first ? 450 : 220
-    const exitMs = first ? 560 : 320
-    const clearMs = first ? 1120 : 620
-    setWipe({ label: `${TAB_WORDS[next]}!`, phase: 'enter' })
+    // Persona 3 gets the calmer slide/fade variant (see index.css) with
+    // slightly longer, gentler timings; Persona 5 keeps the comic wipe.
+    const calm = themeId === 'persona-3'
+    const swapMs = calm ? (first ? 520 : 300) : first ? 450 : 220
+    const exitMs = calm ? (first ? 720 : 440) : first ? 560 : 320
+    const clearMs = calm ? (first ? 1280 : 820) : first ? 1120 : 620
+    setWipe({ label: calm ? TAB_WORDS[next] : `${TAB_WORDS[next]}!`, phase: 'enter' })
     wipeTimers.current.push(
       window.setTimeout(() => {
         setTab(next)
@@ -469,8 +499,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    music.setMood(moodForTab(displayTab))
-  }, [displayTab])
+    music.setMood(moodForTab(displayTab, themeId))
+  }, [displayTab, themeId])
 
   function toggleSound() {
     const next = !soundOn
@@ -1586,10 +1616,28 @@ export default function App() {
       <NoiseTexture />
       <ClickSpark />
       <header className="app-header">
-        <img className="logo-svg" src="/icons/logo.svg" alt="" aria-hidden="true" />
+        {themeId === 'persona-3' ? (
+          <svg className="moon-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+            <path
+              d="M33.5 5.5a19 19 0 1 0 9 27.5A15.5 15.5 0 0 1 33.5 5.5Z"
+              fill="currentColor"
+            />
+            <circle cx="38" cy="10" r="2.2" fill="currentColor" opacity="0.75" />
+            <circle cx="43" cy="18" r="1.4" fill="currentColor" opacity="0.55" />
+          </svg>
+        ) : (
+          <img className="logo-svg" src="/icons/logo.svg" alt="" aria-hidden="true" />
+        )}
         <div>
           <h1>Take Your Day</h1>
-          <p className="date-line">{dayLabel(today)}</p>
+          <p className="date-line">
+            {dayLabel(today)}
+            {themeId === 'persona-3' && (
+              <span className="moon-phases" aria-hidden="true">
+                ○ ◐ ● ◑ ○
+              </span>
+            )}
+          </p>
         </div>
         <button
           className="help-btn"
@@ -1808,7 +1856,7 @@ export default function App() {
           <PersonaIcon name="settings" size={18} /> Settings
         </button>
         <p className="version-line">
-          Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
+          Take Your Day v{APP_VERSION} · {activeTheme.label}
         </p>
       </footer>
 
@@ -1826,6 +1874,8 @@ export default function App() {
           onToggleWorkday={toggleWorkday}
           soundOn={soundOn}
           onToggleSound={toggleSound}
+          themeId={themeId}
+          onTheme={chooseTheme}
           musicState={musicState}
           session={session}
           reminders={reminderUi}
@@ -2544,6 +2594,8 @@ function SettingsSection(props: {
   onToggleWorkday: (day: number) => void
   soundOn: boolean
   onToggleSound: () => void
+  themeId: ThemeId
+  onTheme: (theme: ThemeId) => void
   musicState: MusicSnapshot
   session: AuthUser | null
   reminders: ReminderUi
@@ -2564,7 +2616,7 @@ function SettingsSection(props: {
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, themeId, onTheme, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
@@ -2663,9 +2715,22 @@ function SettingsSection(props: {
         <MusicSettings musicState={musicState} soundOn={soundOn} />
 
         <h3>Theme</h3>
-        <p>
-          <strong>{CURRENT_THEME.label}</strong> — {CURRENT_THEME.blurb}
+        <p className="hint">
+          Same days, same features — a different skin. Your choice is kept on this device, and the
+          built-in music follows it too.
         </p>
+        <ChipPicker
+          label="Theme"
+          layout="cards"
+          value={themeId}
+          onChange={onTheme}
+          options={THEME_OPTIONS.map((t) => ({
+            value: t.id,
+            label: t.pickerLabel,
+            sub: t.blurb,
+            icon: t.id === 'persona-3' ? '☾' : '★',
+          }))}
+        />
         <p className="hint">
           Coming later:{' '}
           {PLANNED_THEMES.map((t) => `${t.label} — ${t.blurb}`).join(' · ')}
@@ -2673,7 +2738,7 @@ function SettingsSection(props: {
 
         <h3>Version</h3>
         <p>
-          Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
+          Take Your Day v{APP_VERSION} · {themeForId(themeId).label}
         </p>
         <p className="hint">
           v0.0.1 while the app is still being built; v0.1.0 once the decided feature set is complete.
