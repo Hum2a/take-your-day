@@ -169,6 +169,14 @@ section { margin-bottom: 1rem; position: relative; }
 .sync-synced { color: #8dff9e; border-color: #8dff9e; }
 .sync-local, .sync-offline { color: #ffd400; border-color: #ffd400; }
 
+/* Sound toggle in the header — same pill language as the sync badge. */
+.sound-btn {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 0.3rem 0.5rem; border: 1px solid #555; border-radius: 999px; white-space: nowrap;
+  transform: skewX(-8deg); background: transparent; color: #fff; cursor: pointer; font-family: inherit;
+}
+.sound-btn[aria-pressed="false"] { color: #999; border-color: #444; }
+
 /* Microtype rail under the header — repeating tiny copy, slow scroll. */
 .microtype-rail {
   background: var(--red);
