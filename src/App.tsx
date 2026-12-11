@@ -5,8 +5,9 @@
 // weather + deadlines on the calendar, Tomorrow planner, free actions,
 // plus the later tier: part-time jobs (yen), seasons & events, Confidant
 // dimming, Compendium, Hideout, All-Out Attack, local spots, New Game+.
-// All UI is original — no Atlus assets. Sounds are original WebAudio
-// synth (src/lib/sound.ts) — no audio files, no Atlus audio. State lives
+// All UI is original — no Atlus assets. Sounds and the built-in music
+// groove are original WebAudio synth (src/lib/sound.ts, src/lib/music.ts)
+// — no game audio files. Your own music stays on this device. State lives
 // in localStorage; the Hono API (see server/) is an optional sync target,
 // never a requirement. See README.md and ~/workspace/persona-habit-tracker-plan.md.
 
@@ -106,6 +107,7 @@ import {
   type SyncStatus,
 } from './lib/store'
 import { loadSoundEnabled, playSound, saveSoundEnabled, sound } from './lib/sound'
+import { moodForTab, music, type MusicSnapshot, type MusicSource } from './lib/music'
 import {
   REMINDER_OPTIONS,
   reminderKey,
@@ -456,12 +458,26 @@ export default function App() {
   // Original synthesized sounds (src/lib/sound.ts): on by default, kept in
   // its own localStorage key so the toggle never touches the synced state.
   const [soundOn, setSoundOn] = useState<boolean>(() => loadSoundEnabled())
+  // Background music (src/lib/music.ts): off by default, never starts
+  // uninvited. The controller owns playback; React mirrors its snapshot.
+  const [musicState, setMusicState] = useState<MusicSnapshot>(() => music.getSnapshot())
+
+  useEffect(() => {
+    const unsubscribe = music.subscribe(setMusicState)
+    void music.init()
+    return unsubscribe
+  }, [])
+
+  useEffect(() => {
+    music.setMood(moodForTab(displayTab))
+  }, [displayTab])
 
   function toggleSound() {
     const next = !soundOn
     setSoundOn(next)
     sound.setEnabled(next)
     saveSoundEnabled(next)
+    void music.setSoundEnabled(next)
     if (next) playSound('menuBlip')
   }
   const [rankUps, setRankUps] = useState<{ key: StatKey; rank: number }[]>([])
@@ -1810,6 +1826,7 @@ export default function App() {
           onToggleWorkday={toggleWorkday}
           soundOn={soundOn}
           onToggleSound={toggleSound}
+          musicState={musicState}
           session={session}
           reminders={reminderUi}
           reminderBusy={reminderSettingsBusy}
@@ -2396,6 +2413,125 @@ function RemindersSettings(props: {
   )
 }
 
+/** Settings → Music: an original synthesized groove, or the user's own
+ *  file stored only on this device. Off by default; never autoplays. */
+function MusicSettings(props: { musicState: MusicSnapshot; soundOn: boolean }) {
+  const { musicState, soundOn } = props
+  const fileRef = useRef<HTMLInputElement>(null)
+  const { settings, desiredPlaying, playing, busy, status, error, ownFileName, ownFileSize } =
+    musicState
+  const ownSizeLabel =
+    ownFileSize === null ? '' : ` · ${(ownFileSize / (1024 * 1024)).toFixed(1)} MB`
+  const playDisabled =
+    busy || settings.source === 'off' || (settings.source === 'own' && !ownFileName) ||
+    (!desiredPlaying && !soundOn)
+
+  return (
+    <>
+      <h3>Music</h3>
+      <p className="hint">
+        Background music for the day. The built-in groove is an original synthesized loop — no game
+        music, no files. Your own music is stored only on this device and never uploaded.
+      </p>
+      <ChipPicker
+        label="Music source"
+        layout="cards"
+        value={settings.source}
+        onChange={(source: MusicSource) => void music.setSource(source)}
+        options={[
+          { value: 'off', label: 'Off', sub: 'No background music' },
+          {
+            value: 'builtin',
+            label: 'Built-in groove',
+            sub: 'Original acid-jazz loop; dreamier in the Velvet Room, tenser in Mementos',
+          },
+          {
+            value: 'own',
+            label: 'Your own music',
+            sub: ownFileName ? `${ownFileName}${ownSizeLabel}` : 'Pick an audio file from this device',
+          },
+        ]}
+      />
+
+      <div className="music-controls">
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={playDisabled}
+          aria-pressed={desiredPlaying}
+          onClick={() => void music.toggle()}
+        >
+          {desiredPlaying ? '❚❚ Pause music' : '▶ Play music'}
+        </button>
+        <label className="music-volume">
+          Volume {Math.round(settings.volume * 100)}%
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value={Math.round(settings.volume * 100)}
+            aria-label="Music volume"
+            onChange={(e) => music.setVolume(Number(e.target.value) / 100)}
+          />
+        </label>
+      </div>
+
+      {!soundOn && (
+        <p className="hint" role="status">
+          Sound is muted above, so music stays silent until you turn sound back on.
+        </p>
+      )}
+      <p className="hint" role="status" aria-live="polite">
+        {playing ? '♪ ' : ''}
+        {status}
+      </p>
+      {error && (
+        <p className="music-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="settings-row">
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={busy}
+          onClick={() => fileRef.current?.click()}
+        >
+          {ownFileName ? 'Replace your music file' : 'Choose your music file'}
+        </button>
+        {ownFileName && (
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={busy}
+            onClick={() => void music.removeOwnFile()}
+          >
+            Remove from this device
+          </button>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="audio/*"
+          hidden
+          aria-label="Choose your music file"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) void music.chooseOwnFile(file)
+            e.target.value = ''
+          }}
+        />
+      </div>
+      <p className="hint">
+        Your file loops from this device only. It is not synced to your account and is not part of
+        data export.
+      </p>
+    </>
+  )
+}
+
 /** Settings lives in one place now: sound, theme, version, your data,
  *  account, and the tour. It is a full section (overlay), not an eighth
  *  tab — the tab bar stays at seven, per the mobile-PWA rules. */
@@ -2408,6 +2544,7 @@ function SettingsSection(props: {
   onToggleWorkday: (day: number) => void
   soundOn: boolean
   onToggleSound: () => void
+  musicState: MusicSnapshot
   session: AuthUser | null
   reminders: ReminderUi
   reminderBusy: boolean
@@ -2427,7 +2564,7 @@ function SettingsSection(props: {
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, musicState, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
@@ -2522,6 +2659,8 @@ function SettingsSection(props: {
           checked={soundOn}
           onChange={onToggleSound}
         />
+
+        <MusicSettings musicState={musicState} soundOn={soundOn} />
 
         <h3>Theme</h3>
         <p>

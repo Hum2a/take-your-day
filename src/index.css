@@ -1460,3 +1460,29 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 .deadline-card .reminder-picker { flex: 1 1 100%; }
 .settings-card label { display: block; margin: 0.5rem 0; font-weight: 700; }
 .settings-card label input { display: block; width: 100%; min-height: 44px; margin-top: 0.25rem; }
+
+/* Settings → Music: source picker, play/pause, volume, own-file row. */
+.music-controls {
+  display: flex;
+  align-items: stretch;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0;
+}
+.music-controls .btn-primary { flex: 0 1 auto; min-height: 44px; }
+.music-volume {
+  flex: 1 1 10rem;
+  display: block;
+  font-weight: 700;
+}
+.music-volume input[type="range"] {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--red);
+  cursor: pointer;
+}
+.music-error {
+  color: var(--red-dark);
+  font-weight: 700;
+}
