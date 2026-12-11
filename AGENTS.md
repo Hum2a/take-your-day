@@ -1,6 +1,10 @@
 # Take Your Day — agent notes
 
-Persona-inspired habit tracker. React 19 + Vite PWA and the Hono API run as one Cloudflare Worker (`take-your-day-api`), Neon Postgres via Drizzle. GitHub `main` is the source of truth. Do not invent credentials, account ids, or live URLs. Do not commit secrets. No Atlus assets. Do not deploy, and do not delete the Pages project, unless the user asks.
+Persona-inspired habit tracker. React 19 + Vite PWA and the Hono API run as one Cloudflare Worker (`take-your-day-api`), Neon Postgres via Drizzle. GitHub `main` is the source of truth. Do not invent credentials, account ids, or live URLs. Do not commit secrets. No Atlus assets in the UI — the one exception is the app icon / favicon / OG image, which use the real Phantom Thieves logo at the owner's explicit request for this personal project (see `src/lib/themes.ts`). Do not deploy, and do not delete the Pages project, unless the user asks.
+
+## Version
+
+The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · Persona 5 theme". Do not touch the Worker's `/api/health` version string — that is infra.
 
 ## Rules for agents
 
