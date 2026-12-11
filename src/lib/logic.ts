@@ -28,6 +28,7 @@
 //   once per floor per week.
 
 import type {
+  AppState,
   Confidant,
   DayLog,
   Difficulty,
@@ -41,7 +42,7 @@ import type {
   Task,
   Weather,
 } from './types'
-import { DEFAULT_LOCATIONS } from './types'
+import { DEFAULT_LOCATIONS, uid } from './types'
 
 export const XP_PER_RANK = 10
 export const MAX_STAT_RANK = 5
@@ -480,5 +481,133 @@ export function upcomingEvents(events: PlannedEvent[], today: string): PlannedEv
 export function withDefaultLocations(locations: Location[] | undefined): Location[] {
   if (!locations || locations.length === 0) return [...DEFAULT_LOCATIONS]
   return locations
+}
+
+/* ---------------- Sample day (first-run onboarding) ---------------- */
+
+/** Example content for "Try a sample day": three tasks, one per slot,
+ *  plus one sample Confidant — all deletable, all ordinary data. The
+ *  morning task is tagged with the sample Confidant so the bond loop
+ *  is visible from the first screen. Pure: takes the day, returns the
+ *  additions; the caller merges them into state. */
+export function sampleDay(today: string): { tasks: Task[]; confidants: Confidant[] } {
+  const confidant: Confidant = {
+    id: uid(),
+    name: 'Maya',
+    arcana: 'Lovers',
+    colour: '#ff4fa3',
+    rank: 1,
+    points: 0,
+    note: 'Coffee on Saturdays — she keeps me honest.',
+    memories: [],
+    gates: [],
+  }
+  const tasks: Task[] = [
+    {
+      id: uid(),
+      title: 'Go for a morning run',
+      stats: ['guts'],
+      difficulty: 'normal',
+      slot: 'morning',
+      date: today,
+      done: false,
+      setting: 'outdoor',
+    },
+    {
+      id: uid(),
+      title: 'Read 20 pages with Maya',
+      stats: ['knowledge'],
+      confidantId: confidant.id,
+      difficulty: 'normal',
+      slot: 'afternoon',
+      date: today,
+      done: false,
+      setting: 'indoor',
+    },
+    {
+      id: uid(),
+      title: 'Cook something new',
+      stats: ['proficiency'],
+      difficulty: 'normal',
+      slot: 'evening',
+      date: today,
+      done: false,
+      setting: 'indoor',
+    },
+  ]
+  return { tasks, confidants: [confidant] }
+}
+
+/* ---------------- Deletes (pure state transitions) ---------------- */
+
+/** Deleting is forgiving on purpose, like undo: earned XP and yen stay
+ *  (real life does not take back a workout or a shift's pay). A deleted
+ *  task is removed from every slot and completed list that references it. */
+export function deleteTaskFromState(state: AppState, taskId: string): AppState {
+  const days: Record<string, DayLog> = {}
+  for (const [date, log] of Object.entries(state.days)) {
+    const slots = { ...log.slots }
+    for (const k of Object.keys(slots) as (keyof typeof slots)[]) {
+      if (slots[k] === taskId) delete slots[k]
+    }
+    days[date] = { ...log, slots, completed: log.completed.filter((id) => id !== taskId) }
+  }
+  return { ...state, tasks: state.tasks.filter((t) => t.id !== taskId), days }
+}
+
+/** Deleting a Confidant clears the tag from their tasks (the tasks stay);
+ *  memories and bond points go with the card. */
+export function deleteConfidantFromState(state: AppState, confidantId: string): AppState {
+  return {
+    ...state,
+    confidants: state.confidants.filter((c) => c.id !== confidantId),
+    tasks: state.tasks.map((t) =>
+      t.confidantId === confidantId ? { ...t, confidantId: undefined } : t,
+    ),
+  }
+}
+
+export function deleteDeadlineFromState(state: AppState, deadlineId: string): AppState {
+  return { ...state, deadlines: state.deadlines.filter((d) => d.id !== deadlineId) }
+}
+
+export function deleteEventFromState(state: AppState, eventId: string): AppState {
+  return { ...state, events: (state.events ?? []).filter((e) => e.id !== eventId) }
+}
+
+export function deleteDowntimeFromState(state: AppState, itemId: string): AppState {
+  return { ...state, downtime: state.downtime.filter((d) => d.id !== itemId) }
+}
+
+/** Deleting a job removes the job and its uncompleted shifts (including
+ *  their slot references). Completed shifts stay — they are history, and
+ *  their yen was already earned. */
+export function deleteJobFromState(state: AppState, jobId: string): AppState {
+  const shiftIds = state.tasks.filter((t) => t.jobId === jobId && !t.done).map((t) => t.id)
+  let next: AppState = {
+    ...state,
+    tasks: state.tasks.filter((t) => !shiftIds.includes(t.id)),
+    jobs: (state.jobs ?? []).filter((j) => j.id !== jobId),
+  }
+  for (const id of shiftIds) next = deleteTaskFromState(next, id)
+  return next
+}
+
+/** Deleting a Calling Card target removes its steps too. */
+export function deleteTargetFromState(state: AppState, targetId: string): AppState {
+  return {
+    ...state,
+    targets: state.targets.filter((t) => t.id !== targetId),
+    targetSteps: state.targetSteps.filter((s) => s.targetId !== targetId),
+  }
+}
+
+/** Deleting a local spot clears it from any task tagged with it. */
+export function deleteLocationFromState(state: AppState, locationId: string): AppState {
+  return {
+    ...state,
+    locations: withDefaultLocations(state.locations).filter((l) => l.id !== locationId),
+    tasks: state.tasks.map((t) => (t.location === locationId ? { ...t, location: undefined } : t)),
+  }
 }
 
