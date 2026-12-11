@@ -22,7 +22,7 @@ theme's label). The Worker's
 
 ## Themes
 
-Two themes ship, picked in **Settings → Theme** and kept on the device
+Three themes ship, picked in **Settings → Theme** and kept on the device
 (localStorage `take-your-day:theme`, outside the synced state; Persona 5 is
 the default, so existing users see no change):
 
@@ -31,12 +31,17 @@ the default, so existing users see no change):
 - **Persona 3 theme** — deep midnight navy, ice-cyan accents, moon motifs
   (crescent header mark, moon-phase dots), clean straight lines, a calm
   blue slide/fade tab transition, moonrise-glow celebrations, blue/white/
-  silver star confetti, and a slower piano-led built-in music groove. The
-  app icon/favicon stay the Phantom Thieves logo in both themes.
+  silver star confetti, and a slower piano-led built-in music groove.
+- **Persona 4 theme** — bright sunny yellow with black and white, retro TV
+  frames (TV header mark, forecast glyphs), scanline static, a forecast
+  crawl ticker, chunky rounded broadcast panels, a channel-change static
+  tab transition, sunny broadcast-burst celebrations, yellow/white/black
+  star confetti, and a brighter pop-funk built-in music groove. Text on
+  yellow is always black; yellow type only sits on black. The app
+  icon/favicon stay the Phantom Thieves logo in every theme.
 
 The registry lives in `src/lib/themes.ts`; the App applies the choice as
 `data-theme` on `<html>` and the token sets scope in `src/index.css`.
-Persona 4 (yellow, TV) is planned later as another registry entry.
 
 Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
@@ -68,7 +73,7 @@ Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.curso
 
 ## What is deliberately NOT built yet
 
-Battles/combat, a Persona 4 theme. Sign-in is email magic link, plus optional Google. Server state is per account when `DATABASE_URL` is set.
+Battles/combat. Sign-in is email magic link, plus optional Google. Server state is per account when `DATABASE_URL` is set.
 
 ## What the later tier adds (on top of v1)
 
@@ -84,9 +89,9 @@ Battles/combat, a Persona 4 theme. Sign-in is email magic link, plus optional Go
 - **Adult-life admin templates (Mementos)** — once a life stage is picked, one tap adds ordinary requests for pay bills, grocery shop, laundry, book an appointment, clean the flat, call family, meal prep, or an admin hour, each with sensible stat/recurrence defaults.
 - **Persona pickers (every form)** — no native dropdowns: stats are slanted colour chips, slots are life-stage cards, Confidants and local spots are picked from your existing ones as cards, the 22 Arcana are a grid with taken ones marked, dates offer Today / Tomorrow / +3 / +7 chips with an exact-date fallback, and filters, weather, workdays, life stage and sound all share the same starburst-marked picker system (`src/components/Pickers.tsx`). Same values as before — only the picking changed.
 - **Bespoke component effects** — animated Lucide-style tab/settings/sound/add/complete icons (Animate UI core), comic/sparkle/shuffle text, rough-notation highlighter strokes, star confetti, click sparks, number ticker and odometer counters, static noise + CSS halftone textures, star borders, staggered lists, a date/season/weather marquee ticker, blur-fade entrances and a pixel reveal for fused routines. Ideas adapted from Magic UI (MIT), React Bits and Animate UI (MIT + Commons Clause; notices in `src/components/effects.tsx`), restyled to the active theme in plain CSS. Motion is the only animation runtime; confetti and rough-notation are lazy-loaded, and every effect honours `prefers-reduced-motion`. The Phantom Thieves logo is also vectorised at build time with Humza's `pngtosvg.js` for crisp in-app use and the SVG favicon (PNGs remain for PWA icons).
-- **Settings (footer)** — one home for the controls that used to be scattered: life stage, workdays, presets (workplaces, roles, currencies), sound on/off, music, theme picker (Persona 5 / Persona 3, Persona 4 noted as planned), version, export/import, account state, and replaying the tour. It is a section, not an eighth tab — the tab bar stays at seven.
+- **Settings (footer)** — one home for the controls that used to be scattered: life stage, workdays, presets (workplaces, roles, currencies), sound on/off, music, theme picker (Persona 5 / Persona 3 / Persona 4), version, export/import, account state, and replaying the tour. It is a section, not an eighth tab — the tab bar stays at seven.
 - **Background music (Settings → Music)** — off by default and never autoplays. Pick the **built-in groove** (an original acid-jazz loop synthesized live with WebAudio — walking bass, chord stabs, brushed drums; dreamier in the Velvet Room, tenser in Mementos, and a slower piano-led
-  minor-key variant in the Persona 3 theme; no game music or audio files) or **your own music** (pick an audio file from your device; it loops from IndexedDB on that device only and is never uploaded, synced or exported). Volume and play/pause live in Settings; the master sound toggle mutes music too, and playback pauses while the app is hidden.
+  minor-key variant in the Persona 3 theme and a brighter pop-funk variant in the Persona 4 theme; no game music or audio files) or **your own music** (pick an audio file from your device; it loops from IndexedDB on that device only and is never uploaded, synced or exported). Volume and play/pause live in Settings; the master sound toggle mutes music too, and playback pauses while the app is hidden.
 - **Fill my day (Today)** — one tap slots open requests into today's empty slots: soonest planned date first, stats spread across the day, never overwriting a filled slot, never slotting a rain-blocked outdoor task, a task already planned for tomorrow, or one whose Confidant is gate-blocked. On a picked life stage's workday it also shapes the day — energising before work, light at lunch, home/admin after work; days off fill as before.
 - **Last 14 days chart (Stats)** — a bar chart of XP earned per day, from the completion history (tasks, downtime, cleared targets). Empty bars are rest days, not failures; tap a bar for that day's total.
 - **Undo for deletes** — deleting a task, Confidant, deadline or Calling Card target shows a toast with an Undo button (5 seconds) that restores the item exactly as it was, including slot and completion references.
@@ -257,7 +262,7 @@ take-your-day/
     icons/                    # original starburst icons (svg, 192, 512)
   src/
     App.tsx                   # all screens (Today, Mementos, Stats, Confidants, Calendar, Velvet) + overlays
-    index.css                 # portrait themes (430px column, Persona 5 + Persona 3)
+    index.css                 # portrait themes (430px column, Persona 5 + 3 + 4)
     main.tsx                  # React root + SW registration (prod only)
     lib/
       types.ts                # data model (Task, Confidant, DayLog, Target, Deadline, Downtime, AppState)

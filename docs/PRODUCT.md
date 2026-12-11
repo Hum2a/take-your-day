@@ -102,7 +102,6 @@ Season flavour, from `SEASON_INFO`: spring = new routines, summer = long days, a
 From the README, not a guess:
 
 - A second login system. Sign-in is the email magic link (and Google when the server enables it).
-- A Persona 4 theme (Persona 3 shipped; Persona 4 is planned).
 - Battles or combat.
 - Spending yen. It is a score only.
 
@@ -112,7 +111,7 @@ Normalized SQL tables (`tasks`, `confidants`, `day_logs`, `deadlines`, `targets`
 
 ## Out of scope unless Humza asks
 
-Do not add a new system because it would be "more Persona". That includes a second login, combat, a shop, push notifications, another theme beyond the planned Persona 4, social or chat features, and switching persistence off the `AppState` JSON. Ask first. Email reminders are the API above, not push notifications.
+Do not add a new system because it would be "more Persona". That includes a second login, combat, a shop, push notifications, another theme beyond Persona 5/3/4, social or chat features, and switching persistence off the `AppState` JSON. Ask first. Email reminders are the API above, not push notifications.
 
 ## Inferred — do not build on these as if they were the plan
 

@@ -24,16 +24,19 @@ Background music lives in `src/lib/music.ts` with controls in Settings → Music
 
 ## Themes
 
-Two selectable themes: Persona 5 (default, red/black) and Persona 3 (deep
-blue, moonlight), picked in Settings → Theme and persisted in localStorage
-`take-your-day:theme` — never in the synced AppState. The registry is
-`src/lib/themes.ts`; the App sets `data-theme` on `<html>` and the Persona 3
-token set + overrides are scoped under `[data-theme="persona-3"]` at the end
-of `src/index.css`, so Persona 5 must stay pixel-identical when selected.
-Persona 4 is planned, not built. The built-in music groove follows the theme
-(`moodForTab(tab, themeId)` in `src/lib/music.ts`); the Velvet Room stays the
-dreamiest. The app icon/favicon/OG stay the Phantom Thieves logo in both
-themes; the in-app header mark swaps to an original crescent in Persona 3.
+Three selectable themes: Persona 5 (default, red/black), Persona 3 (deep
+blue, moonlight) and Persona 4 (bright yellow, Midnight Channel), picked in
+Settings → Theme and persisted in localStorage `take-your-day:theme` — never
+in the synced AppState. The registry is `src/lib/themes.ts`; the App sets
+`data-theme` on `<html>` and each non-default theme's token set + overrides
+are scoped under `[data-theme="persona-3"]` / `[data-theme="persona-4"]` at
+the end of `src/index.css`, so Persona 5 and Persona 3 must stay
+pixel-identical when selected. In Persona 4, text on yellow is always
+black/near-black and yellow type only sits on black. The built-in music
+groove follows the theme (`moodForTab(tab, themeId)` in `src/lib/music.ts`);
+the Velvet Room stays the dreamiest. The app icon/favicon/OG stay the
+Phantom Thieves logo in every theme; the in-app header mark swaps to an
+original crescent in Persona 3 and an original TV screen in Persona 4.
 
 ## Version
 
