@@ -1486,3 +1486,597 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
   color: var(--red-dark);
   font-weight: 700;
 }
+
+/* =====================================================================
+   Persona 3 theme — deep midnight navy, ice-cyan accents, moon motifs,
+   clean straight lines and calm spacing. Original styling in the spirit
+   of Persona 3; no Atlus assets. Everything below is scoped to
+   [data-theme="persona-3"] (set on <html> by the App), so the Persona 5
+   theme above is untouched. The token names are the P5 semantic slots
+   (--red is "the accent", --gold is "the star colour", …) remapped to
+   the P3 palette, with targeted overrides for hard-coded colours,
+   slants and celebration shapes.
+   ===================================================================== */
+
+:root[data-theme="persona-3"] {
+  --red: #0b6e99;
+  --red-2: #7dd3fc;
+  --red-dark: #a5f3fc;
+  --black: #06182e;
+  --ink: #c7e7f7;
+  --paper: #081c33;
+  --paper-2: #0a2440;
+  --card: #0c2748;
+  --muted: #a8c8de;
+  --line: #2e5378;
+  --gold: #e2e8f0;
+  --blue: #38bdf8;
+  --blue-bright: #7dd3fc;
+  --blue-deep: #04101f;
+  --violet: #a78bfa;
+  color-scheme: dark;
+  color: #f0f9ff;
+  background: #04101f;
+}
+
+[data-theme="persona-3"] body {
+  background:
+    radial-gradient(circle at 85% -10%, rgba(125, 211, 252, 0.28), transparent 55%),
+    radial-gradient(circle at 10% 110%, rgba(56, 189, 248, 0.16), transparent 55%),
+    #04101f;
+}
+
+[data-theme="persona-3"] ::selection { background: #38bdf8; color: #04101f; }
+
+/* Watery midnight wash + blue halftone + a soft moon glow, top right. */
+[data-theme="persona-3"] .phone {
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(circle at 88% 0%, rgba(224, 242, 254, 0.16), transparent 34%),
+    radial-gradient(rgba(125, 211, 252, 0.09) 1px, transparent 1.4px),
+    linear-gradient(180deg, #0a2242 0%, #081c33 42%, #06182e 100%);
+  background-size: auto, 14px 14px, auto;
+  box-shadow: 0 0 0 1px #1e3a5f, 0 0 60px rgba(2, 10, 20, 0.75);
+}
+
+/* Straight lines, no italics, calm entrances. */
+[data-theme="persona-3"] h1,
+[data-theme="persona-3"] h2,
+[data-theme="persona-3"] h3 {
+  font-style: normal;
+  transform: none;
+  letter-spacing: 0.06em;
+}
+[data-theme="persona-3"] h2 {
+  background: transparent;
+  color: #f0f9ff;
+  border-left: 4px solid var(--blue);
+  padding: 0.15rem 0.7rem;
+  box-shadow: none;
+  animation: p3-rise 420ms ease-out both;
+}
+[data-theme="persona-3"] h3 { color: var(--red-2); }
+[data-theme="persona-3"] h3::before {
+  content: "☾";
+  width: auto; height: auto;
+  background: transparent;
+  color: var(--blue-bright);
+  transform: none;
+  margin-right: 0.45rem;
+}
+
+@keyframes p3-rise {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes p3-moonrise {
+  from { transform: translateY(26px); opacity: 0; box-shadow: 0 0 0 rgba(125, 211, 252, 0); }
+  to { transform: translateY(0); opacity: 1; box-shadow: 0 18px 44px rgba(2, 10, 20, 0.55), 0 0 34px rgba(125, 211, 252, 0.28); }
+}
+
+/* Giant word: pale moonlight with an ice-cyan ghost, upright. */
+[data-theme="persona-3"] .giant-word__main {
+  color: rgba(240, 249, 255, 0.94);
+  font-style: normal;
+  transform: none;
+  animation: p3-rise 520ms ease-out both;
+}
+[data-theme="persona-3"] .giant-word__ghost {
+  color: var(--blue);
+  opacity: 0.4;
+  font-style: normal;
+  transform: translate(5px, 4px);
+  animation: p3-rise 520ms ease-out 40ms both;
+}
+
+/* Header: deep navy, crescent mark, moon-phase dots by the date. */
+[data-theme="persona-3"] .app-header {
+  background: linear-gradient(180deg, #0a2440, #06182e);
+  border-bottom: 2px solid var(--line);
+}
+[data-theme="persona-3"] .moon-mark {
+  width: 46px; height: 46px; flex: 0 0 46px;
+  color: #e0f2fe;
+  filter: drop-shadow(0 0 10px rgba(125, 211, 252, 0.65));
+  animation: p3-rise 520ms ease-out both;
+}
+[data-theme="persona-3"] .date-line { color: var(--muted); }
+[data-theme="persona-3"] .moon-phases {
+  margin-left: 0.6rem;
+  color: var(--blue-bright);
+  letter-spacing: 0.35em;
+  font-size: 0.78rem;
+}
+[data-theme="persona-3"] .sync-badge,
+[data-theme="persona-3"] .sound-btn { transform: none; border-color: var(--line); }
+[data-theme="persona-3"] .sync-synced { color: #7dd3fc; border-color: #7dd3fc; }
+[data-theme="persona-3"] .sync-local,
+[data-theme="persona-3"] .sync-offline { color: #e2e8f0; border-color: #e2e8f0; }
+[data-theme="persona-3"] .sound-btn[aria-pressed="false"] { color: #7d9db8; border-color: #24486e; }
+[data-theme="persona-3"] .help-btn { border-color: var(--line); border-radius: 50%; }
+
+/* Marquee ticker: deep blue, silver separators. */
+[data-theme="persona-3"] .persona-marquee {
+  background: linear-gradient(90deg, #0a2440, #0b3a5c, #0a2440);
+  border-bottom: 1px solid var(--line);
+  letter-spacing: 0.22em;
+}
+[data-theme="persona-3"] .persona-marquee b { color: var(--gold); }
+[data-theme="persona-3"] .microtype-rail { background: #0b3a5c; }
+
+[data-theme="persona-3"] .notice {
+  background: #0c2f4d;
+  border-left-color: var(--blue);
+  color: #f0f9ff;
+  box-shadow: 0 10px 24px rgba(2, 10, 20, 0.4);
+  transform: none;
+  border-radius: 10px;
+  animation: p3-rise 420ms ease-out both;
+}
+
+/* Inputs: dark wells, ice focus glow. */
+[data-theme="persona-3"] input,
+[data-theme="persona-3"] select,
+[data-theme="persona-3"] textarea {
+  background: #071a30;
+  color: #f0f9ff;
+  border-color: var(--line);
+  border-radius: 10px;
+}
+[data-theme="persona-3"] input:focus,
+[data-theme="persona-3"] select:focus,
+[data-theme="persona-3"] textarea:focus {
+  outline-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35);
+}
+
+/* Buttons: straight pills; primary is a cyan gradient. */
+[data-theme="persona-3"] .btn-primary {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  border-color: transparent;
+  border-radius: 999px;
+  transform: none;
+  box-shadow: 0 8px 20px rgba(11, 110, 153, 0.45);
+}
+[data-theme="persona-3"] .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 10px 24px rgba(11, 110, 153, 0.55); }
+[data-theme="persona-3"] .btn-primary:active { transform: translateY(1px) scale(0.98); box-shadow: 0 4px 12px rgba(11, 110, 153, 0.4); }
+[data-theme="persona-3"] .btn-ghost {
+  border-color: var(--line);
+  color: #e0f2fe;
+  border-radius: 999px;
+  transform: none;
+}
+[data-theme="persona-3"] .btn-ghost:active { transform: translateY(1px) scale(0.98); }
+[data-theme="persona-3"] .delete-btn { color: #fda4af; }
+
+/* Cards: calm navy panels with soft depth instead of hard offsets. */
+[data-theme="persona-3"] .slot-card,
+[data-theme="persona-3"] .stat-card,
+[data-theme="persona-3"] .form-card,
+[data-theme="persona-3"] .day-detail,
+[data-theme="persona-3"] .task-row,
+[data-theme="persona-3"] .target-card,
+[data-theme="persona-3"] .deadline-card,
+[data-theme="persona-3"] .event-card,
+[data-theme="persona-3"] .confidant-card,
+[data-theme="persona-3"] .xp-chart {
+  border-color: var(--line);
+  border-radius: 14px;
+  box-shadow: 0 10px 24px rgba(2, 10, 20, 0.38);
+  animation: p3-rise 380ms ease-out both;
+}
+[data-theme="persona-3"] .slot-label {
+  background: #0b3a5c;
+  color: #e0f2fe;
+  border-radius: 999px;
+  transform: none;
+}
+[data-theme="persona-3"] .task-meta { color: #b9d6ea; }
+[data-theme="persona-3"] .task-row.blocked { background: #0a2038; }
+[data-theme="persona-3"] .blocked-note { color: var(--muted); }
+[data-theme="persona-3"] .task-row.done .task-main strong { color: #cbd5e1; }
+[data-theme="persona-3"] .slot-empty-btn { border-color: var(--line); border-radius: 12px; }
+[data-theme="persona-3"] .slot-empty-btn:active { border-color: var(--blue); color: var(--blue-bright); }
+
+/* Weather / spot chips. */
+[data-theme="persona-3"] .weather-btn,
+[data-theme="persona-3"] .spot-chip {
+  border-color: var(--line);
+  border-radius: 999px;
+  transform: none;
+  color: #e0f2fe;
+}
+[data-theme="persona-3"] .weather-btn:active,
+[data-theme="persona-3"] .spot-chip:active { transform: translateY(1px); }
+[data-theme="persona-3"] .weather-btn.active,
+[data-theme="persona-3"] .spot-chip.active {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  box-shadow: 0 6px 16px rgba(11, 110, 153, 0.5);
+}
+[data-theme="persona-3"] .spot-delete { color: #fda4af; }
+
+/* Mementos depths, seasons, banners, chips. */
+[data-theme="persona-3"] .depth-card,
+[data-theme="persona-3"] .season-banner,
+[data-theme="persona-3"] .life-stage-banner,
+[data-theme="persona-3"] .deadline-chip,
+[data-theme="persona-3"] .picker-pair,
+[data-theme="persona-3"] .preset-chip {
+  background: linear-gradient(180deg, #0c2c4e, #081c33);
+  border-color: var(--line);
+  border-radius: 14px;
+  box-shadow: 0 10px 24px rgba(2, 10, 20, 0.4);
+  transform: none;
+}
+[data-theme="persona-3"] .depth-card .hint { color: #b9d6ea; }
+[data-theme="persona-3"] .deadline-chip.overdue { border-color: #f0f9ff; box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.55); }
+[data-theme="persona-3"] .deadline-card.deadline-urgent {
+  border-left-color: #f0f9ff;
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.5), 0 10px 24px rgba(2, 10, 20, 0.4);
+  transform: none;
+}
+[data-theme="persona-3"] .target-stamp {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  border-radius: 999px;
+  transform: none;
+  animation: p3-rise 420ms ease-out both;
+}
+[data-theme="persona-3"] .yen-badge {
+  background: var(--gold);
+  color: #0b2239;
+  border-radius: 999px;
+  transform: none;
+}
+[data-theme="persona-3"] .confidant-card.stale::before {
+  background: #0b3a5c;
+  transform: none;
+  border-radius: 0 0 0 10px;
+}
+[data-theme="persona-3"] .aoa-card { box-shadow: 0 0 34px rgba(125, 211, 252, 0.35); }
+[data-theme="persona-3"] .aoa-title { color: var(--blue-bright); }
+
+/* Velvet Room stays the deepest blue in the app. */
+[data-theme="persona-3"] .velvet-theme {
+  background: linear-gradient(180deg, #0a1e42, #04101f);
+  color: #e0f2fe;
+  border-color: var(--line);
+  border-radius: 18px;
+  box-shadow: 0 14px 34px rgba(2, 10, 20, 0.55), inset 0 0 40px rgba(56, 189, 248, 0.12);
+}
+[data-theme="persona-3"] .velvet-theme h2 { box-shadow: none; }
+[data-theme="persona-3"] .velvet-card {
+  background: #071a30;
+  border-color: var(--line);
+  border-radius: 14px;
+  box-shadow: 0 10px 24px rgba(2, 10, 20, 0.45);
+}
+[data-theme="persona-3"] .velvet-card .task-meta { color: #b9d6ea; }
+[data-theme="persona-3"] .fusion-stamp { transform: none; animation: p3-rise 460ms ease-out both; }
+[data-theme="persona-3"] .fusion-stamp__ring { border-color: var(--blue); }
+[data-theme="persona-3"] .fusion-stamp__ring--outer { clip-path: none; }
+[data-theme="persona-3"] .fusion-stamp__mark { color: var(--blue-bright); }
+[data-theme="persona-3"] .filter-blade::before {
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--blue-bright), transparent);
+  transform: translateX(-120%);
+  animation: p3-blade 560ms ease-in-out both;
+}
+@keyframes p3-blade {
+  from { transform: translateX(-120%); opacity: 0; }
+  30% { opacity: 1; }
+  to { transform: translateX(120%); opacity: 0; }
+}
+
+/* Stats + XP. */
+[data-theme="persona-3"] .stat-card::after { color: var(--blue); opacity: 0.16; font-style: normal; }
+[data-theme="persona-3"] .rank-badge {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  border-radius: 999px;
+  transform: none;
+  animation: p3-rise 380ms ease-out both;
+}
+[data-theme="persona-3"] .rank-badge.max { background: #0b3a5c; box-shadow: 0 0 14px rgba(125, 211, 252, 0.55); }
+[data-theme="persona-3"] .xp-bar { background: #071a30; border-color: var(--line); border-radius: 999px; }
+[data-theme="persona-3"] .xp-fill { background: linear-gradient(90deg, #38bdf8, #7dd3fc); }
+[data-theme="persona-3"] .chart-bar {
+  background: linear-gradient(180deg, #7dd3fc, #0b6e99);
+  border-color: var(--line);
+  border-radius: 6px 6px 0 0;
+}
+[data-theme="persona-3"] .chart-bar.empty { background: transparent; }
+[data-theme="persona-3"] .chart-col.selected .chart-bar { outline-color: var(--gold); }
+
+/* Confidants. */
+[data-theme="persona-3"] .confidant-card::after { color: var(--blue); opacity: 0.12; font-style: normal; }
+[data-theme="persona-3"] .arcana-tag { border-radius: 999px; transform: none; }
+[data-theme="persona-3"] .swatch { border-color: var(--line); border-radius: 10px; }
+[data-theme="persona-3"] .swatch-row input[type="color"] { border-color: var(--line); border-radius: 10px; }
+
+/* Calendar: moon-phase dots over the month, calm cells. */
+[data-theme="persona-3"] .cal-head::after {
+  content: "○ ◐ ● ◑ ○";
+  color: var(--blue-bright);
+  letter-spacing: 0.3em;
+  font-size: 0.8rem;
+}
+[data-theme="persona-3"] .cal-month { animation: p3-rise 420ms ease-out both; }
+[data-theme="persona-3"] .cal-cell { border-color: var(--line); border-radius: 10px; color: #e0f2fe; }
+[data-theme="persona-3"] .cal-cell.today { background: #0e3a5c; box-shadow: inset 0 0 0 2px var(--blue); }
+[data-theme="persona-3"] .cal-cell.selected { outline-color: var(--gold); transform: scale(1.04); }
+[data-theme="persona-3"] .cal-dot { color: var(--blue-bright); }
+[data-theme="persona-3"] .cal-star { color: var(--gold); text-shadow: 0 0 6px rgba(125, 211, 252, 0.8); }
+[data-theme="persona-3"] .cal-rain { color: #7dd3fc; }
+[data-theme="persona-3"] .cal-event { color: var(--blue-bright); }
+
+/* Tab bar: straight, deep navy, glowing active tab. */
+[data-theme="persona-3"] .tab-bar {
+  background: rgba(4, 16, 31, 0.97);
+  border-top: 1px solid var(--line);
+}
+[data-theme="persona-3"] .tab-bar button { color: #8fb8d4; }
+[data-theme="persona-3"] .tab-bar button:nth-child(n) { transform: none; }
+[data-theme="persona-3"] .tab-bar button.active {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  color: #fff;
+  transform: translateY(-4px);
+  border-radius: 12px 12px 0 0;
+  box-shadow: 0 -4px 18px rgba(56, 189, 248, 0.45);
+}
+[data-theme="persona-3"] .tab-bar button:active { transform: translateY(-2px) scale(0.98); }
+[data-theme="persona-3"] .tab-bar .persona-icon { color: #8fb8d4; }
+[data-theme="persona-3"] .tab-bar button.active .persona-icon { color: #fff; }
+
+/* Pickers: straight cards; selected is unmistakable (gradient + glow). */
+[data-theme="persona-3"] .picker-label { transform: none; color: #e0f2fe; }
+[data-theme="persona-3"] .picker-option,
+[data-theme="persona-3"] .picker-toggle,
+[data-theme="persona-3"] .picker-step-btn,
+[data-theme="persona-3"] .picker-step-row,
+[data-theme="persona-3"] .workday-btn,
+[data-theme="persona-3"] .template-btn,
+[data-theme="persona-3"] .life-stage-option {
+  border-color: var(--line);
+  border-radius: 12px;
+  box-shadow: 0 6px 16px rgba(2, 10, 20, 0.35);
+  transform: none;
+  color: #e0f2fe;
+}
+[data-theme="persona-3"] .picker-options--cards .picker-option:nth-child(n) { transform: none; }
+[data-theme="persona-3"] .picker-option:active:not(:disabled),
+[data-theme="persona-3"] .picker-options--cards .picker-option:active:not(:disabled),
+[data-theme="persona-3"] .picker-step-btn:active:not(:disabled),
+[data-theme="persona-3"] .template-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 3px 8px rgba(2, 10, 20, 0.4);
+}
+[data-theme="persona-3"] .picker-option-main { transform: none; }
+[data-theme="persona-3"] .picker-option.selected,
+[data-theme="persona-3"] .picker-toggle.selected,
+[data-theme="persona-3"] .picker-step-row.done,
+[data-theme="persona-3"] .life-stage-option.active {
+  background: linear-gradient(180deg, #0e5d86, #0a4468);
+  color: #fff;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55), 0 10px 22px rgba(2, 10, 20, 0.45);
+}
+[data-theme="persona-3"] .picker-option.selected .picker-option-sub,
+[data-theme="persona-3"] .picker-toggle.selected .picker-option-sub,
+[data-theme="persona-3"] .life-stage-option.active span { color: #dbeafe; }
+[data-theme="persona-3"] .picker-star { color: #5f87a8; }
+[data-theme="persona-3"] .picker-option.selected .picker-star,
+[data-theme="persona-3"] .picker-toggle.selected .picker-star,
+[data-theme="persona-3"] .picker-step-row.done .picker-star { color: var(--gold); }
+[data-theme="persona-3"] .picker-badge { color: #0b2239; border-color: transparent; border-radius: 999px; }
+[data-theme="persona-3"] .picker-empty { border-color: var(--line); border-radius: 12px; transform: none; }
+[data-theme="persona-3"] .picker-step-value {
+  background: #0b3a5c;
+  border-color: var(--line);
+  border-radius: 12px;
+  box-shadow: none;
+  transform: none;
+}
+[data-theme="persona-3"] .picker-chosen { color: var(--blue-bright); }
+[data-theme="persona-3"] .picker-workday { transform: none; }
+[data-theme="persona-3"] .workday-btn { color: var(--muted); }
+[data-theme="persona-3"] .workday-btn.active {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(11, 110, 153, 0.5);
+}
+[data-theme="persona-3"] .preset-remove { background: #0b6e99; border-radius: 10px; }
+[data-theme="persona-3"] .job-exceptions,
+[data-theme="persona-3"] .job-exception-day,
+[data-theme="persona-3"] .reminder-picker { border-top-color: rgba(125, 211, 252, 0.28); }
+
+/* Toasts + onboarding. */
+[data-theme="persona-3"] .toast {
+  background: #06182e;
+  border-color: var(--blue);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(2, 10, 20, 0.55);
+  transform: none;
+  animation: p3-rise 300ms ease-out both;
+}
+[data-theme="persona-3"] .toast-action { color: #0b2239; border-color: transparent; border-radius: 999px; }
+[data-theme="persona-3"] .onboarding-kicker { color: var(--blue-bright); }
+[data-theme="persona-3"] .onboarding-dots span { border-radius: 50%; transform: none; }
+[data-theme="persona-3"] .onboarding-dots span.active { background: var(--blue); box-shadow: 0 0 10px rgba(56, 189, 248, 0.8); }
+
+/* Overlays + celebrations: moonrise glow instead of the red burst. */
+[data-theme="persona-3"] .overlay { background: rgba(2, 10, 20, 0.88); }
+[data-theme="persona-3"] .overlay::before {
+  background: radial-gradient(circle at 50% 18%, rgba(125, 211, 252, 0.22), transparent 46%);
+}
+[data-theme="persona-3"] .rankup-card,
+[data-theme="persona-3"] .finisher-card {
+  background: linear-gradient(180deg, #0c2748, #081c33);
+  border-color: var(--line);
+  border-radius: 18px;
+  transform: none;
+  animation: p3-moonrise 560ms ease-out both;
+}
+[data-theme="persona-3"] .starburst {
+  background: radial-gradient(circle at 38% 34%, #f0f9ff, #7dd3fc 62%, #0b6e99);
+  color: #0b2239;
+  clip-path: none;
+  border-radius: 50%;
+  box-shadow: 0 0 30px rgba(125, 211, 252, 0.65);
+  animation: p3-rise 520ms ease-out both;
+}
+[data-theme="persona-3"] .rankup-burst__flash { background: #bae6fd; }
+[data-theme="persona-3"] .rankup-burst__banner {
+  background: linear-gradient(180deg, #1290c4, #0b6e99);
+  border-color: var(--line);
+  border-radius: 999px;
+  transform: translate(-50%, -170%) scale(0.7);
+  animation: p3-banner 640ms ease-out 60ms both;
+}
+@keyframes p3-banner {
+  from { transform: translate(-50%, -120%) scale(0.8); opacity: 0; }
+  to { transform: translate(-50%, -170%) scale(1); opacity: 1; }
+}
+[data-theme="persona-3"] .burst__ring--1 { border-color: var(--blue); }
+[data-theme="persona-3"] .burst__ring--2 { border-color: var(--gold); }
+[data-theme="persona-3"] .burst__ring--3 { border-color: var(--blue-bright); }
+[data-theme="persona-3"] .burst__shard { border-radius: 50%; clip-path: none; background: var(--blue-bright); }
+[data-theme="persona-3"] .burst__shard--2,
+[data-theme="persona-3"] .burst__shard--5 { background: var(--gold); }
+[data-theme="persona-3"] .burst__shard--3,
+[data-theme="persona-3"] .burst__shard--6 { background: #f0f9ff; }
+[data-theme="persona-3"] .celebration-heading { font-style: normal; }
+[data-theme="persona-3"] .comic-text { font-style: normal; }
+[data-theme="persona-3"] .comic-text > span {
+  color: var(--blue-bright);
+  -webkit-text-stroke-color: #04101f;
+  text-shadow: 3px 3px 0 #04101f, 0 0 18px rgba(56, 189, 248, 0.55);
+}
+[data-theme="persona-3"] .target-stamp .comic-text > span { color: #fff; text-shadow: 2px 2px 0 #04101f; }
+[data-theme="persona-3"] .sparkles-text__star { color: var(--gold); text-shadow: 0 0 8px rgba(125, 211, 252, 0.9); }
+
+/* Calling card: a straight moonlit card, no crooked paper. */
+[data-theme="persona-3"] .calling-card__backing {
+  background: #0b3a5c;
+  clip-path: none;
+  border-radius: 18px;
+  transform: translate(6px, 8px);
+  animation: p3-rise 520ms ease-out 35ms both;
+}
+[data-theme="persona-3"] .calling-card__paper {
+  clip-path: none;
+  border-color: var(--line);
+  border-radius: 18px;
+  transform: none;
+  animation: p3-moonrise 560ms ease-out both;
+}
+[data-theme="persona-3"] .calling-card__message { font-style: normal; }
+[data-theme="persona-3"] .calling-card__impact { border-radius: 50%; clip-path: none; background: var(--blue-bright); }
+[data-theme="persona-3"] .calling-card__impact--2 { background: var(--gold); }
+[data-theme="persona-3"] .calling-card__impact--3 { background: #f0f9ff; }
+
+/* Tab transition: smooth blue slide/fade bands instead of comic panels. */
+[data-theme="persona-3"] .comic-wipe__panel { clip-path: none; }
+[data-theme="persona-3"] .comic-wipe__panel--1 { background: #04101f; }
+[data-theme="persona-3"] .comic-wipe__panel--2 { background: linear-gradient(180deg, #0b3a5c, #0b6e99); }
+[data-theme="persona-3"] .comic-wipe__panel--3 { background: #0a2440; }
+[data-theme="persona-3"] .comic-wipe__panel--4 { background: #06182e; }
+[data-theme="persona-3"] .comic-wipe__panel--5 { background: linear-gradient(180deg, #0a2c4e, #06182e); }
+[data-theme="persona-3"] .comic-wipe__microtype { color: var(--blue-bright); transform: none; }
+[data-theme="persona-3"] .comic-wipe__impact {
+  font-style: normal;
+  transform: none;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 26px rgba(56, 189, 248, 0.75);
+}
+[data-theme="persona-3"] .comic-wipe--enter .comic-wipe__panel { animation: p3-wipe-in 400ms ease-in-out both; }
+[data-theme="persona-3"] .comic-wipe--enter .comic-wipe__panel--2 { animation-delay: 35ms; }
+[data-theme="persona-3"] .comic-wipe--enter .comic-wipe__panel--3 { animation-delay: 70ms; }
+[data-theme="persona-3"] .comic-wipe--enter .comic-wipe__panel--4 { animation-delay: 105ms; }
+[data-theme="persona-3"] .comic-wipe--enter .comic-wipe__panel--5 { animation-delay: 140ms; }
+[data-theme="persona-3"] .comic-wipe--exit .comic-wipe__panel { animation: p3-wipe-out 380ms ease-in-out both; }
+[data-theme="persona-3"] .comic-wipe--exit .comic-wipe__panel--2 { animation-delay: 30ms; }
+[data-theme="persona-3"] .comic-wipe--exit .comic-wipe__panel--3 { animation-delay: 60ms; }
+[data-theme="persona-3"] .comic-wipe--exit .comic-wipe__panel--4 { animation-delay: 90ms; }
+[data-theme="persona-3"] .comic-wipe--exit .comic-wipe__panel--5 { animation-delay: 120ms; }
+@keyframes p3-wipe-in {
+  from { transform: translateY(102%); opacity: 0.4; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes p3-wipe-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-102%); opacity: 0.4; }
+}
+
+/* All-Out Attack finisher: moonlit takeover, straight panels. */
+[data-theme="persona-3"] .finisher__backdrop { background: #04101f; }
+[data-theme="persona-3"] .finisher__panel { transform: none; }
+[data-theme="persona-3"] .finisher__panel--1,
+[data-theme="persona-3"] .finisher__panel--3 { background: #04101f; }
+[data-theme="persona-3"] .finisher__panel--2 { background: linear-gradient(180deg, #0b3a5c, #0b6e99); }
+[data-theme="persona-3"] .finisher__flash { background: #e0f2fe; }
+[data-theme="persona-3"] .finisher__word {
+  font-style: normal;
+  transform: none;
+  text-shadow: 0 0 30px rgba(56, 189, 248, 0.85);
+}
+[data-theme="persona-3"] .finisher__burst .burst__ring--1 { border-color: var(--blue); }
+[data-theme="persona-3"] .finisher__burst .burst__ring--2 { border-color: #e0f2fe; }
+[data-theme="persona-3"] .finisher__burst .burst__ring--3 { border-color: var(--gold); }
+[data-theme="persona-3"] .finisher__subline { color: var(--blue-bright); }
+
+/* Awakening / New Season already lives in blue; deepen it. */
+[data-theme="persona-3"] .awakening-card {
+  background: linear-gradient(180deg, #0a1e42, #04101f);
+  border-color: var(--blue);
+  border-radius: 18px;
+  box-shadow: 0 0 36px rgba(56, 189, 248, 0.4);
+  animation: p3-moonrise 560ms ease-out 260ms both;
+}
+
+/* Effects: blue halftone, silver star border, cyan click sparks. */
+[data-theme="persona-3"] .halftone-backdrop {
+  background:
+    radial-gradient(circle, rgba(125, 211, 252, 0.4) 1.25px, transparent 1.7px) 0 0 / 11px 11px,
+    radial-gradient(circle, rgba(56, 189, 248, 0.26) 1px, transparent 1.5px) 5px 5px / 15px 15px;
+  transform: none;
+}
+[data-theme="persona-3"] .star-border__star {
+  color: var(--gold);
+  text-shadow: 0 0 9px rgba(125, 211, 252, 0.9);
+}
+[data-theme="persona-3"] .click-spark b { color: var(--gold); text-shadow: 0 0 8px rgba(56, 189, 248, 0.9); }
+[data-theme="persona-3"] .click-spark i { background: var(--blue-bright); border-radius: 999px; }
+[data-theme="persona-3"] .pixel-reveal__grid span:nth-child(3n) { background: var(--blue); }
+[data-theme="persona-3"] .pixel-reveal__grid span:nth-child(3n + 1) { background: #04101f; }
+[data-theme="persona-3"] .pixel-reveal__grid span:nth-child(3n + 2) { background: var(--gold); }
+[data-theme="persona-3"] .noise-texture { opacity: 0.04; }
+
+/* Settings + footer + focus. */
+[data-theme="persona-3"] .settings-btn,
+[data-theme="persona-3"] .export-btn,
+[data-theme="persona-3"] .import-btn { color: var(--muted); }
+[data-theme="persona-3"] .overlay .btn-primary:focus-visible,
+[data-theme="persona-3"] .overlay .btn-ghost:focus-visible,
+[data-theme="persona-3"] .picker-option:focus-visible,
+[data-theme="persona-3"] .picker-toggle:focus-visible,
+[data-theme="persona-3"] .picker-step-btn:focus-visible,
+[data-theme="persona-3"] .picker-step-row:focus-visible { outline-color: var(--blue-bright); }

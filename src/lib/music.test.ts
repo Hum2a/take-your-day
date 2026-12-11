@@ -58,6 +58,13 @@ describe('music settings', () => {
     expect(moodForTab('today')).toBe('groove')
     expect(moodForTab('anything-else')).toBe('groove')
   })
+
+  it('uses the Persona 3 groove in the P3 theme, Velvet Room still dreamiest', () => {
+    expect(moodForTab('today', 'persona-3')).toBe('persona3')
+    expect(moodForTab('mementos', 'persona-3')).toBe('persona3')
+    expect(moodForTab('velvet', 'persona-3')).toBe('velvet')
+    expect(moodForTab('today', 'persona-5')).toBe('groove')
+  })
 })
 
 describe('composition', () => {
@@ -72,7 +79,7 @@ describe('composition', () => {
 
   it('has a four-bar progression with audible, bounded events', () => {
     expect(PROGRESSION).toHaveLength(4)
-    for (const mood of ['groove', 'velvet', 'mementos'] as const) {
+    for (const mood of ['groove', 'velvet', 'mementos', 'persona3'] as const) {
       for (let step = 0; step < 64; step++) {
         for (const event of eventsForStep(step, mood)) {
           expect(event.gain).toBeGreaterThan(0)
@@ -104,6 +111,21 @@ describe('composition', () => {
     expect(velvetKinds.has('kick')).toBe(false)
     expect(velvetKinds.has('snare')).toBe(false)
     expect(eventsForStep(4, 'groove').some((e) => e.kind === 'snare')).toBe(true)
+  })
+
+  it('makes the Persona 3 groove sparser and drum-light', () => {
+    const count = (mood: 'groove' | 'persona3') =>
+      Array.from({ length: 64 }, (_, step) => eventsForStep(step, mood).length).reduce(
+        (a, b) => a + b,
+        0,
+      )
+    expect(count('persona3')).toBeLessThan(count('groove'))
+    const kinds = new Set(
+      Array.from({ length: 64 }, (_, step) => eventsForStep(step, 'persona3')).flat().map((e) => e.kind),
+    )
+    expect(kinds.has('kick')).toBe(false)
+    expect(kinds.has('snare')).toBe(false)
+    expect(kinds.has('melody')).toBe(true)
   })
 })
 

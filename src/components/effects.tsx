@@ -8,7 +8,8 @@
  * - Animate UI (MIT + Commons Clause, Copyright (c) 2025 Elliot Sutton):
  *   animated Lucide-style icons built on @animate-ui/react/icons.
  * The implementations below are restyled and rewritten for this app's
- * plain-CSS Persona 5 system; licence notices are retained here.
+ * plain-CSS theme system (Persona 5 / Persona 3); licence notices are
+ * retained here.
  */
 
 import {
@@ -22,8 +23,27 @@ import {
 import { IconWrapper, getVariants, useAnimateIconContext, type IconProps } from '@animate-ui/react/icons'
 import { animate, motion, useReducedMotion, type Variants } from 'motion/react'
 import { formatTickerValue, odometerDigits, scrambleTextAt } from './effects-helpers'
+import { normalizeThemeId, THEMES, type ThemeId } from '../lib/themes'
 
-const STAR_COLOURS = ['#e60012', '#111111', '#ffffff', '#ffd400']
+/** The active theme, read from the `data-theme` attribute the App sets on
+ *  <html>. Effects that draw with JS colours (confetti, highlighter)
+ *  follow it; everything else follows CSS tokens. */
+function activeThemeId(): ThemeId {
+  if (typeof document === 'undefined') return 'persona-5'
+  return normalizeThemeId(document.documentElement.dataset.theme)
+}
+
+/** Like activeThemeId, but re-renders when the theme changes so drawn
+ *  strokes are recoloured live. */
+function useActiveThemeId(): ThemeId {
+  const [themeId, setThemeId] = useState<ThemeId>(activeThemeId)
+  useEffect(() => {
+    const observer = new MutationObserver(() => setThemeId(activeThemeId()))
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+  return themeId
+}
 
 function usePrefersReducedMotion(): boolean {
   return useReducedMotion() ?? false
@@ -249,6 +269,7 @@ export function Highlighter({
 }) {
   const ref = useRef<HTMLSpanElement>(null)
   const reduced = usePrefersReducedMotion()
+  const themeId = useActiveThemeId()
 
   useEffect(() => {
     if (!ref.current) return
@@ -258,7 +279,7 @@ export function Highlighter({
       if (cancelled || !ref.current) return
       annotation = annotate(ref.current, {
       type,
-      color: '#e60012',
+      color: THEMES[themeId].highlighterColor,
       strokeWidth: type === 'circle' ? 2.4 : 2.8,
       padding: type === 'circle' ? 5 : 2,
       iterations: 1,
@@ -271,7 +292,7 @@ export function Highlighter({
       cancelled = true
       annotation?.remove()
     }
-  }, [type, reduced, children])
+  }, [type, reduced, children, themeId])
 
   return (
     <span ref={ref} className={`persona-highlighter ${className}`}>
@@ -295,7 +316,7 @@ async function fireStarConfetti(): Promise<void> {
     gravity: 0.92,
     scalar: 1.05,
     shapes: [star, 'square'] as confetti.Shape[],
-    colors: STAR_COLOURS,
+    colors: THEMES[activeThemeId()].confettiColors,
     disableForReducedMotion: true,
     zIndex: 120,
   }
@@ -316,6 +337,7 @@ type SparkBurst = { id: number; x: number; y: number }
 export function ClickSpark() {
   const [bursts, setBursts] = useState<SparkBurst[]>([])
   const reduced = usePrefersReducedMotion()
+  const themeId = useActiveThemeId()
 
   useEffect(() => {
     if (reduced) return
@@ -345,7 +367,7 @@ export function ClickSpark() {
           {Array.from({ length: 8 }, (_, index) => (
             <i key={index} style={{ '--spark-angle': `${index * 45}deg` } as CSSProperties} />
           ))}
-          <b>★</b>
+          <b>{themeId === 'persona-3' ? '☾' : '★'}</b>
         </span>
       ))}
     </div>

@@ -19,7 +19,7 @@ import {
 } from './sound'
 
 export type MusicSource = 'off' | 'builtin' | 'own'
-export type MusicMood = 'groove' | 'velvet' | 'mementos'
+export type MusicMood = 'groove' | 'velvet' | 'mementos' | 'persona3'
 
 export interface MusicSettings {
   source: MusicSource
@@ -97,8 +97,11 @@ export function saveMusicSettings(
 }
 
 /** Tab -> musical mood. Unknown tabs get the default groove. */
-export function moodForTab(tab: string): MusicMood {
+export function moodForTab(tab: string, themeId?: string): MusicMood {
+  // The Velvet Room stays the dreamiest in every theme.
   if (tab === 'velvet') return 'velvet'
+  // Persona 3 theme: a slower, piano-led groove everywhere else.
+  if (themeId === 'persona-3') return 'persona3'
   if (tab === 'mementos') return 'mementos'
   return 'groove'
 }
@@ -118,6 +121,7 @@ export const MOOD_PARAMS: Record<MusicMood, MoodParams> = {
   groove: { bpm: 92, swing: 0.08, filterFreq: 5200, gain: 1 },
   velvet: { bpm: 68, swing: 0.04, filterFreq: 2600, gain: 0.82 },
   mementos: { bpm: 104, swing: 0.06, filterFreq: 3800, gain: 0.94 },
+  persona3: { bpm: 74, swing: 0.025, filterFreq: 3200, gain: 0.86 },
 }
 
 export interface ChordVoicing {
@@ -139,6 +143,19 @@ export const PROGRESSION: ChordVoicing[] = [
   { name: 'Ebmaj9', root: 39, tones: [51, 55, 58, 62], colour: 65 },
   { name: 'C7alt', root: 36, tones: [52, 58, 63, 66], colour: 70 },
 ]
+
+// Persona 3 groove: an original, slower minor-key loop
+// (Am9 -> Fmaj9 -> Cmaj9 -> E7alt), piano-led and sparse.
+export const PERSONA3_PROGRESSION: ChordVoicing[] = [
+  { name: 'Am9', root: 33, tones: [52, 55, 59, 64], colour: 71 },
+  { name: 'Fmaj9', root: 41, tones: [53, 57, 60, 64], colour: 67 },
+  { name: 'Cmaj9', root: 36, tones: [52, 55, 59, 62], colour: 67 },
+  { name: 'E7alt', root: 40, tones: [51, 56, 59, 62], colour: 68 },
+]
+
+export function progressionForMood(mood: MusicMood): ChordVoicing[] {
+  return mood === 'persona3' ? PERSONA3_PROGRESSION : PROGRESSION
+}
 
 export const STEPS_PER_BAR = 16
 export const LOOP_STEPS = STEPS_PER_BAR * PROGRESSION.length
@@ -163,9 +180,9 @@ export function swungStepTime(
   return startTime + step * duration + (step % 2 === 1 ? duration * swing : 0)
 }
 
-export function chordForStep(step: number): ChordVoicing {
+export function chordForStep(step: number, mood: MusicMood = 'groove'): ChordVoicing {
   const bar = Math.floor((((step % LOOP_STEPS) + LOOP_STEPS) % LOOP_STEPS) / STEPS_PER_BAR)
-  return PROGRESSION[bar]
+  return progressionForMood(mood)[bar]
 }
 
 export type MusicEventKind =
@@ -200,7 +217,8 @@ export function eventsForStep(step: number, mood: MusicMood): MusicEvent[] {
   const loopStep = ((step % LOOP_STEPS) + LOOP_STEPS) % LOOP_STEPS
   const bar = Math.floor(loopStep / STEPS_PER_BAR)
   const stepInBar = loopStep % STEPS_PER_BAR
-  const chord = PROGRESSION[bar]
+  const progression = progressionForMood(mood)
+  const chord = progression[bar]
   const events: MusicEvent[] = []
 
   if (mood === 'velvet') {
@@ -225,6 +243,38 @@ export function eventsForStep(step: number, mood: MusicMood): MusicEvent[] {
     }
     if (stepInBar % 4 === 0) {
       events.push({ kind: 'brush', durSteps: 3, gain: 0.035, pan: -0.15 })
+    }
+    return events
+  }
+
+  if (mood === 'persona3') {
+    // Piano-led and sparse: arpeggiated chord tones, root/fifth bass,
+    // brushed time, one high melodic answer. No kick or snare.
+    const arpSteps = [0, 3, 6, 10]
+    const arpIndex = arpSteps.indexOf(stepInBar)
+    if (arpIndex >= 0) {
+      events.push({
+        kind: 'melody',
+        midi: chord.tones[arpIndex % chord.tones.length] + 12,
+        durSteps: 5,
+        gain: 0.052,
+        pan: -0.25 + arpIndex * 0.16,
+      })
+    }
+    if (stepInBar === 0) {
+      for (const [i, midi] of chord.tones.entries()) {
+        events.push({ kind: 'chord', midi, durSteps: 13, gain: 0.032, pan: -0.3 + i * 0.2 })
+      }
+      events.push({ kind: 'bass', midi: chord.root, durSteps: 8, gain: 0.14, pan: 0 })
+    }
+    if (stepInBar === 8) {
+      events.push({ kind: 'bass', midi: chord.root + 7, durSteps: 6, gain: 0.1, pan: 0 })
+    }
+    if (stepInBar === 12) {
+      events.push({ kind: 'melody', midi: chord.colour, durSteps: 4, gain: 0.04, pan: 0.28 })
+    }
+    if (stepInBar === 0 || stepInBar === 8) {
+      events.push({ kind: 'brush', durSteps: 4, gain: 0.028, pan: -0.12 })
     }
     return events
   }
@@ -255,7 +305,7 @@ export function eventsForStep(step: number, mood: MusicMood): MusicEvent[] {
   // the next chord so the loop keeps moving.
   const bassIndex = BASS_STEPS.indexOf(stepInBar)
   if (bassIndex >= 0) {
-    const nextRoot = PROGRESSION[(bar + 1) % PROGRESSION.length].root
+    const nextRoot = progression[(bar + 1) % progression.length].root
     const approach = stepInBar === 14 ? nextRoot - 1 : chord.root + BASS_OFFSETS[bassIndex]
     events.push({
       kind: 'bass',
@@ -700,7 +750,7 @@ export function createMusicController(options: MusicControllerOptions = {}): Mus
       osc.frequency.exponentialRampToValueAtTime(Math.max(1, freqEnd), startAt + duration)
     }
     const gain = context.createGain()
-    const attack = event.kind === 'chord' && mood === 'velvet' ? 0.35 : 0.012
+    const attack = event.kind === 'chord' && (mood === 'velvet' || mood === 'persona3') ? 0.35 : 0.012
     gain.gain.setValueAtTime(0, startAt)
     gain.gain.linearRampToValueAtTime(event.gain, startAt + Math.min(attack, duration / 2))
     gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration)
@@ -748,7 +798,7 @@ export function createMusicController(options: MusicControllerOptions = {}): Mus
         playTone(context, event, startAt, duration, 'triangle')
         break
       case 'chord':
-        playTone(context, event, startAt, duration, mood === 'velvet' ? 'sine' : 'triangle')
+        playTone(context, event, startAt, duration, mood === 'velvet' || mood === 'persona3' ? 'sine' : 'triangle')
         break
       case 'melody':
         playTone(context, event, startAt, duration, 'sine')
@@ -854,9 +904,11 @@ export function createMusicController(options: MusicControllerOptions = {}): Mus
     status =
       mood === 'velvet'
         ? 'Playing the built-in groove — Velvet Room mood.'
-        : mood === 'mementos'
-          ? 'Playing the built-in groove — Mementos mood.'
-          : 'Playing the built-in groove.'
+        : mood === 'persona3'
+          ? 'Playing the built-in groove — Persona 3 mood.'
+          : mood === 'mementos'
+            ? 'Playing the built-in groove — Mementos mood.'
+            : 'Playing the built-in groove.'
     error = null
     return true
   }
@@ -1122,9 +1174,11 @@ export function createMusicController(options: MusicControllerOptions = {}): Mus
         status =
           mood === 'velvet'
             ? 'Playing the built-in groove — Velvet Room mood.'
-            : mood === 'mementos'
-              ? 'Playing the built-in groove — Mementos mood.'
-              : 'Playing the built-in groove.'
+            : mood === 'persona3'
+              ? 'Playing the built-in groove — Persona 3 mood.'
+              : mood === 'mementos'
+                ? 'Playing the built-in groove — Mementos mood.'
+                : 'Playing the built-in groove.'
       }
       return emit()
     },

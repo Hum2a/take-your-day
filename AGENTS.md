@@ -22,9 +22,22 @@ Every choice field uses the shared Persona picker system in `src/components/Pick
 
 Background music lives in `src/lib/music.ts` with controls in Settings → Music. It is off by default and never autoplays: a saved source stays paused until the user presses play or picks a source. The built-in groove is an original four-bar acid-jazz loop generated with WebAudio (lookahead scheduler, per-tab moods: groove / Velvet dreamier / Mementos tenser) sharing the sound engine's AudioContext via `sound.ensureContext()`, with its own master gain under the SFX. No Atlus music, samples or audio files — do not add any. "Your own music" is a user-picked audio file stored in IndexedDB (`take-your-day-music`) on that device only: never upload, sync, export or commit it. Settings (source, volume) persist in localStorage `take-your-day:music`, outside the synced AppState. The master sound toggle (`take-your-day:sound`) silences music too; playback pauses on `visibilitychange` and resumes on return if it was playing. Pure composition/settings helpers and controller tests are in `src/lib/music.test.ts`.
 
+## Themes
+
+Two selectable themes: Persona 5 (default, red/black) and Persona 3 (deep
+blue, moonlight), picked in Settings → Theme and persisted in localStorage
+`take-your-day:theme` — never in the synced AppState. The registry is
+`src/lib/themes.ts`; the App sets `data-theme` on `<html>` and the Persona 3
+token set + overrides are scoped under `[data-theme="persona-3"]` at the end
+of `src/index.css`, so Persona 5 must stay pixel-identical when selected.
+Persona 4 is planned, not built. The built-in music groove follows the theme
+(`moodForTab(tab, themeId)` in `src/lib/music.ts`); the Velvet Room stays the
+dreamiest. The app icon/favicon/OG stay the Phantom Thieves logo in both
+themes; the in-app header mark swaps to an original crescent in Persona 3.
+
 ## Version
 
-The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · Persona 5 theme". Do not touch the Worker's `/api/health` version string — that is infra.
+The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · <active theme> theme". Do not touch the Worker's `/api/health` version string — that is infra.
 
 ## Rules for agents
 
