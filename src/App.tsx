@@ -333,7 +333,7 @@ export default function App() {
     }, today)
   })
   const [tab, setTab] = useState<Tab>('today')
-  // Theme (Persona 5 default / Persona 3): persisted in its own
+  // Theme (Persona 5 default / Persona 3 / Persona 4): persisted in its own
   // localStorage key, never in the synced AppState, and applied as
   // data-theme on <html> so the CSS token sets scope per theme.
   const [themeId, setThemeId] = useState<ThemeId>(() => loadThemeId())
@@ -388,12 +388,17 @@ export default function App() {
     const first = navigations.current === 0
     navigations.current++
     // Persona 3 gets the calmer slide/fade variant (see index.css) with
-    // slightly longer, gentler timings; Persona 5 keeps the comic wipe.
+    // slightly longer, gentler timings; Persona 4 gets a snappy
+    // channel-change static burst; Persona 5 keeps the comic wipe.
     const calm = themeId === 'persona-3'
-    const swapMs = calm ? (first ? 520 : 300) : first ? 450 : 220
-    const exitMs = calm ? (first ? 720 : 440) : first ? 560 : 320
-    const clearMs = calm ? (first ? 1280 : 820) : first ? 1120 : 620
-    setWipe({ label: calm ? TAB_WORDS[next] : `${TAB_WORDS[next]}!`, phase: 'enter' })
+    const channel = themeId === 'persona-4'
+    const swapMs = calm ? (first ? 520 : 300) : channel ? (first ? 400 : 210) : first ? 450 : 220
+    const exitMs = calm ? (first ? 720 : 440) : channel ? (first ? 540 : 320) : first ? 560 : 320
+    const clearMs = calm ? (first ? 1280 : 820) : channel ? (first ? 1020 : 600) : first ? 1120 : 620
+    setWipe({
+      label: calm ? TAB_WORDS[next] : channel ? `▶ ${TAB_WORDS[next]}` : `${TAB_WORDS[next]}!`,
+      phase: 'enter',
+    })
     wipeTimers.current.push(
       window.setTimeout(() => {
         setTab(next)
@@ -1625,6 +1630,18 @@ export default function App() {
             <circle cx="38" cy="10" r="2.2" fill="currentColor" opacity="0.75" />
             <circle cx="43" cy="18" r="1.4" fill="currentColor" opacity="0.55" />
           </svg>
+        ) : themeId === 'persona-4' ? (
+          <svg className="tv-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+            <path d="M24 13 12 3M24 13 36 3" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            <circle cx="12" cy="3" r="2.4" fill="currentColor" />
+            <circle cx="36" cy="3" r="2.4" fill="currentColor" />
+            <rect x="4" y="13" width="40" height="30" rx="7" fill="currentColor" />
+            <rect x="9" y="18" width="30" height="20" rx="4" fill="#ffd60a" />
+            <path d="M21 23.5v9l8-4.5Z" fill="#141414" />
+            <circle cx="14" cy="22" r="1.3" fill="#141414" opacity="0.55" />
+            <circle cx="34" cy="33" r="1.3" fill="#141414" opacity="0.55" />
+            <circle cx="15" cy="34" r="1" fill="#141414" opacity="0.4" />
+          </svg>
         ) : (
           <img className="logo-svg" src="/icons/logo.svg" alt="" aria-hidden="true" />
         )}
@@ -1635,6 +1652,11 @@ export default function App() {
             {themeId === 'persona-3' && (
               <span className="moon-phases" aria-hidden="true">
                 ○ ◐ ● ◑ ○
+              </span>
+            )}
+            {themeId === 'persona-4' && (
+              <span className="forecast-glyphs" aria-hidden="true">
+                ☀ ☁ ☂
               </span>
             )}
           </p>
@@ -1682,7 +1704,7 @@ export default function App() {
         items={[
           dayLabel(today),
           tickerSeason.label,
-          `Weather: ${weather}`,
+          themeId === 'persona-4' ? `Forecast: ${weather}` : `Weather: ${weather}`,
           state.lifeStage === 'nine-to-five' ? 'Before work · Work + lunch · After work' : 'Morning · Afternoon · Evening',
           'Take your day',
         ]}
@@ -2728,13 +2750,15 @@ function SettingsSection(props: {
             value: t.id,
             label: t.pickerLabel,
             sub: t.blurb,
-            icon: t.id === 'persona-3' ? '☾' : '★',
+            icon: t.id === 'persona-3' ? '☾' : t.id === 'persona-4' ? '☀' : '★',
           }))}
         />
-        <p className="hint">
-          Coming later:{' '}
-          {PLANNED_THEMES.map((t) => `${t.label} — ${t.blurb}`).join(' · ')}
-        </p>
+        {PLANNED_THEMES.length > 0 && (
+          <p className="hint">
+            Coming later:{' '}
+            {PLANNED_THEMES.map((t) => `${t.label} — ${t.blurb}`).join(' · ')}
+          </p>
+        )}
 
         <h3>Version</h3>
         <p>

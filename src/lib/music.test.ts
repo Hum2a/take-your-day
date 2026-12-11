@@ -65,6 +65,12 @@ describe('music settings', () => {
     expect(moodForTab('velvet', 'persona-3')).toBe('velvet')
     expect(moodForTab('today', 'persona-5')).toBe('groove')
   })
+
+  it('uses the Persona 4 groove in the P4 theme, Velvet Room still dreamiest', () => {
+    expect(moodForTab('today', 'persona-4')).toBe('persona4')
+    expect(moodForTab('mementos', 'persona-4')).toBe('persona4')
+    expect(moodForTab('velvet', 'persona-4')).toBe('velvet')
+  })
 })
 
 describe('composition', () => {
@@ -79,7 +85,7 @@ describe('composition', () => {
 
   it('has a four-bar progression with audible, bounded events', () => {
     expect(PROGRESSION).toHaveLength(4)
-    for (const mood of ['groove', 'velvet', 'mementos', 'persona3'] as const) {
+    for (const mood of ['groove', 'velvet', 'mementos', 'persona3', 'persona4'] as const) {
       for (let step = 0; step < 64; step++) {
         for (const event of eventsForStep(step, mood)) {
           expect(event.gain).toBeGreaterThan(0)
@@ -126,6 +132,27 @@ describe('composition', () => {
     expect(kinds.has('kick')).toBe(false)
     expect(kinds.has('snare')).toBe(false)
     expect(kinds.has('melody')).toBe(true)
+  })
+
+  it('makes the Persona 4 groove brighter and bouncier than the jazz groove', () => {
+    const count = (mood: 'groove' | 'persona4') =>
+      Array.from({ length: 64 }, (_, step) => eventsForStep(step, mood).length).reduce(
+        (a, b) => a + b,
+        0,
+      )
+    expect(count('persona4')).toBeGreaterThanOrEqual(count('groove'))
+    const kinds = new Set(
+      Array.from({ length: 64 }, (_, step) => eventsForStep(step, 'persona4')).flat().map((e) => e.kind),
+    )
+    expect(kinds.has('kick')).toBe(true)
+    expect(kinds.has('snare')).toBe(true)
+    expect(kinds.has('melody')).toBe(true)
+    // Octave-bouncing bass: some bass notes sit an octave over the root.
+    const bass = Array.from({ length: 64 }, (_, step) => eventsForStep(step, 'persona4'))
+      .flat()
+      .filter((e) => e.kind === 'bass')
+      .map((e) => e.midi ?? 0)
+    expect(Math.max(...bass)).toBeGreaterThanOrEqual(47)
   })
 })
 

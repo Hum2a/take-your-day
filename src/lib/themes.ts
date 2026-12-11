@@ -1,24 +1,23 @@
 // Themes + app version.
 //
-// Two selectable themes ship today:
+// Three selectable themes ship today:
 // - **Persona 5 theme** — red/black slanted panels, halftone, starbursts,
 //   comic wipes. This is the default, so existing users see no change.
 // - **Persona 3 theme** — deep midnight navy, ice-cyan accents, moon
 //   motifs, clean straight lines and calmer transitions/celebrations.
+// - **Persona 4 theme** — bright sunny yellow with black and white,
+//   retro TV frames, scanline static and forecast-crawl touches.
 //
 // The active theme id persists in localStorage (never in the synced
 // AppState blob) and is applied as `data-theme` on <html>, so the token
 // sets in `src/index.css` scope per theme. A future theme is a new entry
 // in this registry plus its own token set, not a rewrite of the app.
 //
-// Planned, not built yet:
-// - persona-4 — yellow, TV static, small-town pop P4 look.
-//
 // Styling note: the themes are Persona-*inspired* original work. The app
 // icon and OG image use the real Phantom Thieves logo (an Atlus asset) at
 // Humza's explicit request for this personal project — see the logo PR.
 
-export type ThemeId = 'persona-5' | 'persona-3'
+export type ThemeId = 'persona-5' | 'persona-3' | 'persona-4'
 
 export interface Theme {
   id: ThemeId
@@ -55,10 +54,20 @@ export const THEMES: Record<ThemeId, Theme> = {
     confettiColors: ['#38bdf8', '#e0f2fe', '#ffffff', '#94a3b8'],
     highlighterColor: '#38bdf8',
   },
+  'persona-4': {
+    id: 'persona-4',
+    label: 'Persona 4 theme',
+    pickerLabel: 'Persona 4 — bright yellow, Midnight Channel',
+    blurb: 'Sunny yellow, black and white, retro TV frames and forecast crawls.',
+    chromeColor: '#ffd60a',
+    confettiColors: ['#ffd60a', '#ffffff', '#141414', '#ff8500'],
+    // Black stroke: a yellow highlighter would vanish on the yellow skin.
+    highlighterColor: '#141414',
+  },
 }
 
 /** Theme options in picker order. */
-export const THEME_OPTIONS: Theme[] = [THEMES['persona-5'], THEMES['persona-3']]
+export const THEME_OPTIONS: Theme[] = [THEMES['persona-5'], THEMES['persona-3'], THEMES['persona-4']]
 
 /** The default theme: existing users see no change until they pick one. */
 export const DEFAULT_THEME_ID: ThemeId = 'persona-5'
@@ -70,11 +79,12 @@ export const CURRENT_THEME_ID: ThemeId = DEFAULT_THEME_ID
 /** @deprecated See CURRENT_THEME_ID. */
 export const CURRENT_THEME: Theme = THEMES[DEFAULT_THEME_ID]
 
-/** Themes planned after Persona 3 — shown in Settings so the plan is
- *  visible, but not selectable yet. */
-export const PLANNED_THEMES: { id: string; label: string; blurb: string }[] = [
-  { id: 'persona-4', label: 'Persona 4 theme', blurb: 'Yellow, TV static, small-town pop P4 look.' },
-]
+/**
+ * Themes planned but not selectable yet — shown in Settings so the plan
+ * is visible. Empty now that Persona 4 has shipped; the Settings line
+ * hides itself while this is empty.
+ */
+export const PLANNED_THEMES: { id: string; label: string; blurb: string }[] = []
 
 export const THEME_STORAGE_KEY = 'take-your-day:theme'
 
@@ -85,7 +95,9 @@ export interface ThemeStorageLike {
 
 /** Validate a persisted / foreign theme id; anything unknown is the default. */
 export function normalizeThemeId(input: unknown): ThemeId {
-  return input === 'persona-3' || input === 'persona-5' ? input : DEFAULT_THEME_ID
+  return input === 'persona-3' || input === 'persona-4' || input === 'persona-5'
+    ? input
+    : DEFAULT_THEME_ID
 }
 
 export function themeForId(id: ThemeId): Theme {

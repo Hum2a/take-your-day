@@ -8,7 +8,7 @@
  * - Animate UI (MIT + Commons Clause, Copyright (c) 2025 Elliot Sutton):
  *   animated Lucide-style icons built on @animate-ui/react/icons.
  * The implementations below are restyled and rewritten for this app's
- * plain-CSS theme system (Persona 5 / Persona 3); licence notices are
+ * plain-CSS theme system (Persona 5 / Persona 3 / Persona 4); licence notices are
  * retained here.
  */
 
@@ -367,7 +367,7 @@ export function ClickSpark() {
           {Array.from({ length: 8 }, (_, index) => (
             <i key={index} style={{ '--spark-angle': `${index * 45}deg` } as CSSProperties} />
           ))}
-          <b>{themeId === 'persona-3' ? '☾' : '★'}</b>
+          <b>{themeId === 'persona-3' ? '☾' : themeId === 'persona-4' ? '☀' : '★'}</b>
         </span>
       ))}
     </div>

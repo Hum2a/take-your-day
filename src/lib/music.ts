@@ -19,7 +19,7 @@ import {
 } from './sound'
 
 export type MusicSource = 'off' | 'builtin' | 'own'
-export type MusicMood = 'groove' | 'velvet' | 'mementos' | 'persona3'
+export type MusicMood = 'groove' | 'velvet' | 'mementos' | 'persona3' | 'persona4'
 
 export interface MusicSettings {
   source: MusicSource
@@ -102,6 +102,8 @@ export function moodForTab(tab: string, themeId?: string): MusicMood {
   if (tab === 'velvet') return 'velvet'
   // Persona 3 theme: a slower, piano-led groove everywhere else.
   if (themeId === 'persona-3') return 'persona3'
+  // Persona 4 theme: a brighter, bouncier pop-funk groove.
+  if (themeId === 'persona-4') return 'persona4'
   if (tab === 'mementos') return 'mementos'
   return 'groove'
 }
@@ -122,6 +124,7 @@ export const MOOD_PARAMS: Record<MusicMood, MoodParams> = {
   velvet: { bpm: 68, swing: 0.04, filterFreq: 2600, gain: 0.82 },
   mementos: { bpm: 104, swing: 0.06, filterFreq: 3800, gain: 0.94 },
   persona3: { bpm: 74, swing: 0.025, filterFreq: 3200, gain: 0.86 },
+  persona4: { bpm: 112, swing: 0.03, filterFreq: 6500, gain: 0.95 },
 }
 
 export interface ChordVoicing {
@@ -153,8 +156,19 @@ export const PERSONA3_PROGRESSION: ChordVoicing[] = [
   { name: 'E7alt', root: 40, tones: [51, 56, 59, 62], colour: 68 },
 ]
 
+// Persona 4 groove: an original, sunny major-key pop-funk loop
+// (Dmaj9 -> Bm9 -> Gmaj9 -> A13), bouncy and bright.
+export const PERSONA4_PROGRESSION: ChordVoicing[] = [
+  { name: 'Dmaj9', root: 38, tones: [54, 57, 61, 64], colour: 69 },
+  { name: 'Bm9', root: 35, tones: [50, 54, 57, 61], colour: 66 },
+  { name: 'Gmaj9', root: 43, tones: [55, 59, 62, 66], colour: 71 },
+  { name: 'A13', root: 45, tones: [52, 55, 61, 66], colour: 69 },
+]
+
 export function progressionForMood(mood: MusicMood): ChordVoicing[] {
-  return mood === 'persona3' ? PERSONA3_PROGRESSION : PROGRESSION
+  if (mood === 'persona3') return PERSONA3_PROGRESSION
+  if (mood === 'persona4') return PERSONA4_PROGRESSION
+  return PROGRESSION
 }
 
 export const STEPS_PER_BAR = 16
@@ -275,6 +289,59 @@ export function eventsForStep(step: number, mood: MusicMood): MusicEvent[] {
     }
     if (stepInBar === 0 || stepInBar === 8) {
       events.push({ kind: 'brush', durSteps: 4, gain: 0.028, pan: -0.12 })
+    }
+    return events
+  }
+
+  if (mood === 'persona4') {
+    // Sunny pop-funk: driving kick, clap-like backbeat, offbeat open
+    // hats, an octave-bouncing bassline and bright chord stabs.
+    if ([0, 7, 8, 10].includes(stepInBar)) {
+      events.push({ kind: 'kick', durSteps: 1.3, gain: 0.3, pan: 0 })
+    }
+    if (stepInBar === 4 || stepInBar === 12) {
+      events.push({ kind: 'snare', durSteps: 1.1, gain: 0.19, pan: -0.08 })
+    }
+    if (stepInBar % 2 === 0) {
+      events.push({
+        kind: 'hat',
+        durSteps: stepInBar % 4 === 2 ? 1.8 : 0.6,
+        gain: stepInBar % 4 === 2 ? 0.08 : 0.042,
+        pan: 0.22,
+      })
+    }
+    if (stepInBar === 15) {
+      events.push({ kind: 'hat', durSteps: 0.5, gain: 0.035, pan: 0.3 })
+    }
+    const bounceSteps = [0, 3, 6, 8, 11, 14]
+    const bounceOffsets = [0, 12, 0, 7, 12, 10]
+    const bounceIndex = bounceSteps.indexOf(stepInBar)
+    if (bounceIndex >= 0) {
+      events.push({
+        kind: 'bass',
+        midi: chord.root + bounceOffsets[bounceIndex],
+        durSteps: 2.1,
+        gain: 0.19,
+        pan: 0,
+      })
+    }
+    if ([2, 7, 11].includes(stepInBar)) {
+      for (const [i, midi] of chord.tones.entries()) {
+        events.push({
+          kind: 'chord',
+          midi: midi + 12,
+          durSteps: stepInBar === 11 ? 2.8 : 1.5,
+          gain: 0.05,
+          pan: -0.4 + i * 0.27,
+        })
+      }
+    }
+    // Cheerful melodic answers, a little busier than the jazz groove.
+    if ((bar === 0 && stepInBar === 14) || (bar === 2 && stepInBar === 6)) {
+      events.push({ kind: 'melody', midi: chord.colour + 7, durSteps: 2.6, gain: 0.07, pan: 0.3 })
+    }
+    if (bar === 3 && stepInBar === 14) {
+      events.push({ kind: 'melody', midi: chord.colour + 7, durSteps: 1.6, gain: 0.06, pan: -0.25 })
     }
     return events
   }
@@ -906,6 +973,8 @@ export function createMusicController(options: MusicControllerOptions = {}): Mus
         ? 'Playing the built-in groove — Velvet Room mood.'
         : mood === 'persona3'
           ? 'Playing the built-in groove — Persona 3 mood.'
+        : mood === 'persona4'
+          ? 'Playing the built-in groove — Persona 4 mood.'
           : mood === 'mementos'
             ? 'Playing the built-in groove — Mementos mood.'
             : 'Playing the built-in groove.'
@@ -1176,6 +1245,8 @@ export function createMusicController(options: MusicControllerOptions = {}): Mus
             ? 'Playing the built-in groove — Velvet Room mood.'
             : mood === 'persona3'
               ? 'Playing the built-in groove — Persona 3 mood.'
+            : mood === 'persona4'
+              ? 'Playing the built-in groove — Persona 4 mood.'
               : mood === 'mementos'
                 ? 'Playing the built-in groove — Mementos mood.'
                 : 'Playing the built-in groove.'
