@@ -1,0 +1,36 @@
+---
+description: Vitest coverage and the typecheck, build, and test commands from package.json.
+alwaysApply: true
+---
+
+# Testing and quality
+
+Scripts in `package.json` (do not invent aliases):
+
+```bash
+npm ci
+npm run typecheck   # tsc -b && tsc -p server/tsconfig.json
+npm run build       # tsc -b && vite build
+npm run test        # vitest run
+npm run lint        # oxlint
+```
+
+Vite 8.4 (`node_modules/vite` engines) wants Node `^20.19.0` or `>=22.12.0`. The README still says Node 22+; the Deploy workflow pins `node-version: 22`. Use 22.12 or newer when you can. `npm run typecheck`, `npm run build`, and `npm run test` pass before a PR. `build` already typechecks the app project; `typecheck` also typechecks `server/tsconfig.json`, so run `typecheck` too when you touch `server/`.
+
+## Where tests go
+
+- Pure rules: `src/lib/logic.test.ts`. A new XP, rank, weather, gate, or later-tier rule gets a `describe` next to the existing ones (`stat ranks`, `weather`, `later tier: New Game+`, …).
+- HTTP: `server/src/index.test.ts`. The Neon tests mock `getDb`. Do not point tests at a real database.
+- PWA shell: `server/src/pwa.test.ts`. It reads `public/sw.js` and `public/manifest.webmanifest` from disk.
+
+```ts
+// Do: assert the rule you just encoded.
+expect(statRank(10)).toBe(2)
+
+// Don't: skip tests because the UI was checked by eye.
+// Don't: add a Playwright suite; this repo has none.
+```
+
+There is no browser e2e. A UI change still needs a logic test when it changes maths, and a PWA test when it changes the manifest or the service-worker API bypass.
+
+`npm run dev` is Vite. `npm run dev:api` is `wrangler dev -c wrangler.worker.toml`. `npm run test:watch` is the watch mode. CI in this repo is the Deploy workflow, which is dispatch-only and is not a test runner. Do not treat a green deploy as a substitute for `npm run test`.

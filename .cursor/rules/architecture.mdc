@@ -1,0 +1,50 @@
+---
+description: Where Take Your Day code lives, and the AppState contract between the PWA and the Hono API.
+alwaysApply: true
+---
+
+# Architecture
+
+## Where code lives
+
+- `src/App.tsx` — screens and overlays. Tabs are the `Tab` union (`today`, `mementos`, `stats`, `confidants`, `calendar`, `velvet`, `hideout`).
+- `src/index.css` — the only stylesheet. `src/main.tsx` mounts React and registers `/sw.js` in production builds only.
+- `src/lib/types.ts` — `AppState` and the domain types. No React, no storage.
+- `src/lib/logic.ts` — pure XP, rank, weather, gate, ability, and later-tier maths. No React, no `fetch`.
+- `src/lib/store.ts` — `localStorage` key `take-your-day:v1`, plus optional sync.
+- `server/src/index.ts` — Hono app. `server/src/db.ts` opens Neon. `server/src/db/schema.ts` is the Drizzle schema.
+- `public/sw.js`, `public/manifest.webmanifest`, `public/icons/` — PWA shell.
+- `wrangler.toml` is Pages. `wrangler.worker.toml` is the Worker. Do not merge them.
+
+## AppState is the contract
+
+`GET /api/state` and `PUT /api/state` speak `AppState` JSON. The client stores the same shape under `take-your-day:v1`.
+
+```ts
+// Do: add an optional field, and teach load paths to default it
+// (emptyState, loadLocal's spread, and the useState initializer in App.tsx).
+events?: PlannedEvent[]
+
+// Don't: rename tasks/confidants/xp/days, or return a different JSON shape
+// from /api/state. Don't bump the localStorage key unless you migrate old saves.
+```
+
+There is no URL version prefix. A breaking change needs an explicit version (path or storage key) and a migration for old saves. Adding an optional field, as v1 and the later tier did, is not a break. Removing or renaming a field is.
+
+The API writes one row in `user_state` for `FIXED_USER_ID`. It does not write `tasks`, `confidants`, `day_logs`, or the v1/later tables. Do not half-switch to those tables. If you start writing them, do it in one change that keeps `user_state` as the source the client reads, and say so.
+
+## Offline and sync
+
+The app must work with `VITE_API_URL` unset. `loadLocal` / `saveLocal` must not throw. `checkApi` results are `local` (no URL), `synced` (health returned ok), or `offline` (URL set, health failed). Copy in the header is "Synced", "Local mode — not synced", and "Local mode". Leave that wording.
+
+`pushToApi` and `pullFromApi` go to `${VITE_API_URL}/api/state`. Do not send state anywhere else. A failed sync is a status, not an exception.
+
+```ts
+// Do: keep the health check in store.ts as the gate for "synced".
+const res = await fetch(`${API_URL}/api/health`, { signal: AbortSignal.timeout(3000) })
+
+// Don't: block task completion on the network, or read process.env in the Worker
+// for the database URL. The Worker uses c.env.DATABASE_URL.
+```
+
+Known fragility: the first-load merge keeps remote state when `remote.createdAt >= local.createdAt`, and edits do not update `createdAt`. Do not build a second sync algorithm on top of that without fixing the comparison on purpose. See `docs/PRODUCT.md`.

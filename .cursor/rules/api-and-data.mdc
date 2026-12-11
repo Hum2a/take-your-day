@@ -1,0 +1,57 @@
+---
+description: Hono API, AppState validation, Drizzle migrations, and the single fixed user. Use for server, schema, and sync code.
+globs: server/**/*.ts,server/**/*.sql,src/lib/types.ts,src/lib/store.ts,drizzle.config.ts
+alwaysApply: false
+---
+
+# API and data
+
+## Routes
+
+`server/src/index.ts` exposes only:
+
+- `GET /api/health`
+- `GET /api/state`
+- `PUT /api/state`
+
+Health JSON uses `service: "take-your-day"`. `database` is `"neon"` only after `select 1` succeeds. With no `DATABASE_URL` binding it is `"local-memory-stub"` and `ok: true`. A configured database that fails the ping returns HTTP 503 and does not report `neon`.
+
+```ts
+// Do: databaseUrl() trims the binding and treats a blank string as unset.
+const url = databaseUrl(c.env)
+
+// Don't: read process.env.DATABASE_URL inside the Worker.
+// Don't: pass c.env.DATABASE_URL straight to getDb(); a whitespace-only
+// secret would look configured and then fail.
+// Don't: enable nodejs_compat_populate_process_env in wrangler.worker.toml.
+```
+
+Success from `PUT /api/state` is `{ ok: true, savedAt }`. Errors in use:
+
+- `400` `{ error: "invalid state: expected AppState JSON" }`
+- `404` `{ error: "no state saved yet" }`
+- `503` `{ error: "database unreachable" }` (health uses the longer body in `index.ts`)
+
+Keep those strings. `server/src/index.test.ts` covers the stub, the Neon path with the db layer mocked, and CORS. Extend that file when you change a route.
+
+## Validation
+
+`invalidState` only checks that `tasks` and `confidants` are arrays. That is thin. When you add a field the client requires, validate it here without rejecting old saves that omit optional later-tier fields (`jobs`, `yen`, `events`, `locations`, `seasonsCompleted`). Do not accept a body that is not JSON.
+
+`PUT` replaces the one `user_state` row. Do not merge partial JSON over the stored row unless you also define how omitted keys work. The client sends a whole `AppState`.
+
+## Schema changes
+
+Migrations that already exist: `server/src/db/migrations/0001_init.sql`, `0002_v1.sql`, `0003_later.sql`. Do not edit them. Add the next numbered file, `0004_something.sql`, with `IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS` so `npm run db:migrate` can run it twice. `scripts/db-migrate.mjs` applies every `*.sql` file in that directory in filename order.
+
+`drizzle.config.ts` writes kit output to the same directory. Do not run `npm run db:generate` and commit whatever it emits unless that file is the intentional next migration and you have read it. Prefer a hand-written numbered file, which is how `0002` and `0003` were added.
+
+`npm run db:push` is `drizzle-kit push`. Do not point it at a database you were not given.
+
+The API still persists the JSON blob. A new column in the normalized tables does nothing until some route writes it. Do not pretend otherwise in comments.
+
+## Single user
+
+`FIXED_USER_ID` is `00000000-0000-0000-0000-000000000001`. Every Neon read and write filters on it. Do not take a user id from the query string or body. Auth is a later product change, not a drive-by.
+
+CORS allows `https://take-your-day.pages.dev`, its subdomains, and localhost (`isAllowedOrigin`). Extra origins come from the `CORS_ORIGIN` binding, comma-separated. Methods are `GET`, `PUT`, `OPTIONS`, `HEAD`. Do not set `origin: '*'` and do not hardcode a guessed custom domain in `wrangler.worker.toml`.

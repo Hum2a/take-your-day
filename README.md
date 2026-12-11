@@ -10,6 +10,10 @@ starbursts); **no Atlus assets, audio, or ripped images are used anywhere**.
 
 Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
+## Rules for agents
+
+Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.cursor/rules/). [`docs/PRODUCT.md`](docs/PRODUCT.md) summarises the product as this repo describes it. The full plan is still the file named above; it is not checked in.
+
 ## What the MVP does
 
 - **Today** — Morning / Afternoon / Evening slots. Add a task, put it in a slot, complete it, watch stat XP move.
@@ -170,6 +174,8 @@ npm run deploy        # API, then web
 
 ```
 take-your-day/
+  docs/PRODUCT.md             # product summary derived from this repo
+  .cursor/rules/              # Cursor rules for agents
   index.html                  # viewport, manifest, theme-color, PWA meta
   public/
     manifest.webmanifest      # PWA manifest (portrait, standalone)

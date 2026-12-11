@@ -1,0 +1,56 @@
+---
+description: TypeScript and React 19 patterns for the Take Your Day PWA. Use when editing src.
+globs: src/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# TypeScript and React
+
+React 19, function components, JSX runtime (`react-jsx` in `tsconfig.app.json`). The app does not use `React.FC` or class components.
+
+## Types
+
+`server/tsconfig.json` has `"strict": true`. `tsconfig.app.json` does not set `strict`, but it does set `verbatimModuleSyntax`, `noUnusedLocals`, `noUnusedParameters`, `erasableSyntaxOnly`, and `noFallthroughCasesInSwitch`. Do not weaken those. Do not add `any`. Do not silence the compiler with a blanket assertion.
+
+```ts
+// Do: import types as types (verbatimModuleSyntax). App.tsx already does this.
+import { useState } from 'react'
+import { type AppState, type StatKey } from './lib/types'
+
+// Don't:
+const state: any = loadLocal()
+function Rank({ rank }: any) { return rank }
+```
+
+Frontend imports omit the `.ts` extension (`from './lib/types'`). Server files use the `.ts` extension because `server/tsconfig.json` is `nodenext`. Match the file you are in.
+
+Domain types stay in `src/lib/types.ts`. Maths stay in `src/lib/logic.ts` and take plain data, so tests do not render React.
+
+## State
+
+One `AppState` lives in `App` via `useState`. Tabs are child functions that receive `state` and callbacks (`TodayTab`, `MementosTab`, …). Do not add Redux, Zustand, or a new context for the same state.
+
+```tsx
+// Do: pass the data the tab reads and the callbacks it calls.
+// TodayTab takes state plus onComplete, onAdd, and the other handlers in App.tsx.
+// HideoutTab is read-only: { state: AppState; today: string }.
+
+// Don't: fetch inside logic.ts, or store AppState in a module global.
+```
+
+Derive display data during render. The existing `useEffect` calls are persistence and the one-shot API check. Do not add an effect to copy props into state.
+
+`useMemo` is imported in `App.tsx`. Use it only when a calculation is heavy enough to matter. XP and rank helpers are cheap; call them directly.
+
+## Accessible UI
+
+Interactive things are `<button>`, `<input>`, `<select>`, or `<textarea>`. Overlays use `role="dialog"` and an `aria-label`, as the rank-up overlay does (`aria-label="Rank up"`). The tab bar is `<nav aria-label="Sections">`. Decorative marks use `aria-hidden="true"`.
+
+```tsx
+// Do:
+<div className="overlay" role="dialog" aria-label="Target cleared">
+
+// Don't: a clickable div with no role, or an icon-only control with no name.
+```
+
+Pair every new input with a `<label>`, which is how `AddJobForm` and `AddTaskForm` are built. Do not remove labels to save vertical space.

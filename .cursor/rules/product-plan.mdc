@@ -1,0 +1,37 @@
+---
+description: Take Your Day product loop, vocabulary, and scope. Use when adding or renaming features, screens, or copy.
+alwaysApply: true
+---
+
+# Product plan
+
+Take Your Day is a portrait-first habit tracker: a real day run with three slots, five social stats, Confidants, and Mementos requests. The summary of what this repo actually ships is `docs/PRODUCT.md`. The full plan is not checked in (README points at `../persona-habit-tracker-plan.md`). Do not invent features to fill that gap. Ask Humza before adding a system the summary lists as unbuilt.
+
+## Vocabulary
+
+Use the words already in the UI and in `src/lib/types.ts`.
+
+- Slots: Morning, Afternoon, Evening (`Slot`).
+- Stats: Knowledge, Guts, Charm, Kindness, Proficiency (`StatKey`). Not Intelligence, Courage, or Kindness-as-Kind.
+- People are Confidants, with an Arcana and a rank. Tasks are tasks or Mementos requests, not quests.
+- Screens: Today, Mementos, Stats, Confidants, Calendar, Velvet, Hideout. Velvet Room is the Velvet tab. Calling Card targets, Palace clear, Downtime, free actions, and yen already have meanings in `docs/PRODUCT.md`. Do not reuse those names for something else.
+
+## Scope that is already shipped
+
+MVP day loop, v1 (weather, deadlines, Tomorrow planner, free actions, stat gates, rank-up unlock copy, Confidant abilities and Arcana affinity, Calling Cards, Mementos depths, Velvet Room, Downtime), and the later tier on `main` (jobs and yen, seasons and events, Confidant dimming, Compendium, Hideout, All-Out Attack, local spots, New Game+). Read `docs/PRODUCT.md` before proposing "the next feature".
+
+## Do not add these unless the task asks
+
+Accounts, a second theme, combat, a shop that spends yen, chat or social features on Hideout, push notifications, a new database per entity while the API still stores one `AppState` blob.
+
+```ts
+// Do: keep a new optional field on AppState and default it for old saves,
+// the way App.tsx defaults jobs, yen, and events.
+jobs: loaded.jobs ?? []
+
+// Don't: add a "battle" or "shop" module, or rename Guts to Courage in STATS.
+```
+
+Math constants live in `src/lib/logic.ts` (`XP_PER_RANK` is 10, `CONFIDANT_POINTS_PER_RANK` is 3, stat ranks 1–5, Confidant ranks 1–10). Do not tweak them to "feel better". Change them only with a test update and a product reason.
+
+Missed days are empty, not failures. Undo does not claw back XP (`uncompleteTask` in `src/App.tsx`). Keep both.

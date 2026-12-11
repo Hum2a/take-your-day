@@ -1,0 +1,50 @@
+---
+description: Original Persona-inspired visuals, existing tokens, and when to use @hum2a/playground for new UI.
+globs: src/**/*.{tsx,css},public/**,index.html
+alwaysApply: false
+---
+
+# Design and assets
+
+Visuals are original. Red, black, slanted panels, starbursts, condensed type. **No Atlus assets, audio, or ripped images**, including screenshots, UI kits, fonts ripped from the games, and music. Persona is the reference for structure (slots, stats, Confidants), not a source of files.
+
+## Tokens already in `src/index.css`
+
+Use these. Do not add a second palette or a utility framework for one screen.
+
+- `--red: #e60012`, `--red-dark: #a8000d`, `--black: #0d0d0f`, `--ink: #141416`
+- `--paper: #f5f2ea`, `--card: #ffffff`, `--muted: #6d6a72`, `--line: #e3ded2`, `--gold: #ffd400`
+- Type stack: `"Arial Narrow", "Helvetica Neue Condensed", "Franklin Gothic Medium", Arial, sans-serif`
+- Cards use a 2px ink border and a hard offset shadow. Primary buttons use `.btn-primary` (red, skewed, uppercase).
+
+```css
+/* Do: a new card that matches .slot-card / .target-card */
+background: var(--card);
+border: 2px solid var(--ink);
+box-shadow: 4px 4px 0 rgba(13, 13, 15, 0.9);
+
+/* Don't: drop in a purple gradient theme, or an <img> whose src is a game rip. */
+```
+
+Icons in `public/icons/` (`icon.svg`, `icon-192.png`, `icon-512.png`) are original starbursts. Replace them only with new original art, and keep the manifest paths working.
+
+`@media (prefers-reduced-motion: reduce)` disables transitions. New animations have to honour that.
+
+## `@hum2a/playground`
+
+Humza's default design system for new UI is the npm package [`@hum2a/playground`](https://www.npmjs.com/package/@hum2a/playground) (repo `Hum2a/playground`). It is not a dependency of this app. Do not install it, and do not restyle existing screens, unless the task is new UI and the specimen fits this column.
+
+When a task does call for new components and the package is installed:
+
+- Read `node_modules/@hum2a/playground/llms.txt` and adapt the specimen. Recreate it with the tokens above so the screen stays red/black and portrait. The package's own site chrome is monochrome; do not replace `:root` with that chrome.
+- Import from the package only if the component can live inside `.phone` at 430px. A catalogue layout or a desktop playground is the wrong fit.
+- A specimen inspired by a commercial game still cannot bring that game's assets into this repo. Franchise names in the playground are inspirations, not a licence.
+
+```tsx
+// Do, only after the package is an intentional dependency, and only if it fits:
+import { Button, Card } from '@hum2a/playground'
+import '@hum2a/playground/styles.css'
+
+// Don't: npm install @hum2a/playground inside an unrelated bugfix.
+// Don't: swap src/index.css for the playground theme.
+```
