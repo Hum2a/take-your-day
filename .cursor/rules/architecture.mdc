@@ -31,13 +31,13 @@ events?: PlannedEvent[]
 
 There is no URL version prefix. A breaking change needs an explicit version (path or storage key) and a migration for old saves. Adding an optional field, as v1 and the later tier did, is not a break. Removing or renaming a field is.
 
-The API writes one row in `user_state` for `FIXED_USER_ID`. It does not write `tasks`, `confidants`, `day_logs`, or the v1/later tables. Do not half-switch to those tables. If you start writing them, do it in one change that keeps `user_state` as the source the client reads, and say so.
+The API writes one `user_state` row per signed-in user (`session.user.id`). It does not write `tasks`, `confidants`, `day_logs`, or the v1/later tables. Do not half-switch to those tables. If you start writing them, do it in one change that keeps `user_state` as the source the client reads, and say so.
 
 ## Offline and sync
 
-Vite dev with `VITE_API_URL` unset stays on localStorage. A production build with it unset or empty calls same-origin `/api` (`API_URL` is `''`). A non-empty value is an absolute origin with no trailing slash. `loadLocal` / `saveLocal` must not throw. `checkApi` results are `local` (dev, no URL), `synced` (health returned ok), or `offline` (API configured but health failed). Copy in the header is "Synced", "Local mode — not synced", and "Local mode". Leave that wording.
+Vite dev with `VITE_API_URL` unset stays on localStorage. A production build with it unset or empty calls same-origin `/api` (`API_URL` is `''`). A non-empty value is an absolute origin with no trailing slash. `loadLocal` / `saveLocal` must not throw. `checkApi` results are `local` (dev, no URL), `synced` (health returned ok), or `offline` (API configured but health failed). Signed in and pushing shows "Synced". Health failed shows "Local mode — not synced". Signed out shows "Local only" and the sentence "Local only, not saved to an account". Do not PUT while signed out. On sign-in, ask before uploading local data over an empty account, and ask again when the account already has different data.
 
-`pushToApi` and `pullFromApi` go to `${API_URL}/api/state` (same-origin when `API_URL` is empty). Do not send state anywhere else. A failed sync is a status, not an exception.
+`pushToApi` and `pullFromApi` go to `${API_URL}/api/state` with `credentials: 'include'` (same-origin when `API_URL` is empty). Do not send state anywhere else. A failed sync is a status, not an exception.
 
 ```ts
 // Do: keep the health check in store.ts as the gate for "synced".

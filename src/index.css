@@ -169,6 +169,15 @@ section { margin-bottom: 1rem; position: relative; }
 .sync-synced { color: #8dff9e; border-color: #8dff9e; }
 .sync-local, .sync-offline { color: #ffd400; border-color: #ffd400; }
 
+.account-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  margin: 0.75rem 1rem 0; font-size: 0.85rem;
+}
+.auth-card { margin: 0.75rem 1rem 0; }
+.auth-card h2 { margin: 0 0 0.6rem; font-size: 1.1rem; text-transform: uppercase; }
+.auth-actions { display: flex; flex-direction: column; gap: 0.5rem; }
+.auth-actions .btn-primary, .auth-actions .btn-ghost { width: 100%; }
+
 /* Microtype rail under the header — repeating tiny copy, slow scroll. */
 .microtype-rail {
   background: var(--red);

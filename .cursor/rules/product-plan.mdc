@@ -22,7 +22,7 @@ MVP day loop, v1 (weather, deadlines, Tomorrow planner, free actions, stat gates
 
 ## Do not add these unless the task asks
 
-Accounts, a second theme, combat, a shop that spends yen, chat or social features on Hideout, push notifications, a new database per entity while the API still stores one `AppState` blob.
+A second sign-in system (Better Auth magic link, and Google when configured, is the account), a second theme, combat, a shop that spends yen, chat or social features on Hideout, push notifications, a new database per entity while the API still stores one `AppState` blob.
 
 ```ts
 // Do: keep a new optional field on AppState and default it for old saves,

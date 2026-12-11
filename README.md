@@ -1,6 +1,6 @@
 # Take Your Day
 
-> **Live:** one Worker, `take-your-day-api`, serves the app and the API at https://take-your-day-api.humzab.workers.dev (`/api/health` reports database `neon`). https://take-your-day.humza.website is the intended host once the Deploy workflow attaches it to that Worker and the smoke check passes. Until that attach succeeds it can still be on the Pages project `take-your-day` (https://take-your-day.pages.dev). This repo does not delete that Pages project.
+> **Live:** one Worker, `take-your-day-api`, serves the app and the API at https://take-your-day.humza.website (same-origin `/api`). workers.dev fallback: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted.
 
 
 A Persona 5-*inspired* habit tracker — your real life, run like a Persona day.
@@ -21,7 +21,7 @@ Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.curso
 - **Stats** — Knowledge, Guts, Charm, Kindness, Proficiency. 10 XP per rank, Rank 1–5, with a rank-up celebration screen when you hit a new rank.
 - **Confidants** — add a real person (name, Arcana, colour, note). Completing a task tagged with them earns bond points: 3 points = one rank up, Rank 1–10.
 - **Calendar** — month view. Days with completed tasks get a dot; days where every slotted task was cleared get a starburst. Tap a day to see what you did. Missed days just stay empty — no punishment.
-- **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. No accounts in the MVP. A production build calls same-origin `/api` when `VITE_API_URL` is unset. A non-empty `VITE_API_URL` uses that origin instead. When that health check succeeds, the same state is also stored server-side.
+- **Data** — saved in `localStorage`, works fully offline, plus a JSON export button. Signed out, the app says "Local only, not saved to an account" and does not upload. Sign in with an email magic link (Google only when the server says it is on). A production build calls same-origin `/api` when `VITE_API_URL` is unset, with cookies. A non-empty `VITE_API_URL` uses that origin instead.
 
 ## What v1 adds (on top of the MVP)
 
@@ -38,7 +38,7 @@ Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.curso
 
 ## What is deliberately NOT built yet
 
-Accounts, second themes, battles/combat. Login is still a later step. Single-user sync to Neon is wired when `DATABASE_URL` is set on the Worker.
+Second themes, battles/combat. Sign-in is email magic link, plus optional Google. Server state is per account when `DATABASE_URL` is set.
 
 ## What the later tier adds (on top of v1)
 
@@ -65,7 +65,7 @@ npm run preview    # serve the production build locally
 
 Node 22+ is enough (`node -v`). Node 24 works too.
 
-The production bundle calls same-origin `/api` when `VITE_API_URL` is unset or empty, because the Worker serves the SPA and the API together. Set `VITE_API_URL` (`.env`, see `.env.example`) to an absolute origin, such as https://take-your-day-api.humzab.workers.dev, when Vite dev should talk to that host. It checks `GET /api/health` and shows **Synced** when that responds ok, **Local mode — not synced** when the API is configured but unreachable, and **Local mode** when Vite dev has no `VITE_API_URL`. Leave that wording as it is.
+The production bundle calls same-origin `/api` when `VITE_API_URL` is unset or empty, because the Worker serves the SPA and the API together. Set `VITE_API_URL` (`.env`, see `.env.example`) to an absolute origin when Vite dev should talk to that host. Requests send cookies. Signed in and saving shows **Synced**. Health failed shows **Local mode — not synced**. Signed out shows **Local only** and the line "Local only, not saved to an account". Vite dev with no `VITE_API_URL` stays on this device only.
 
 `npm run dev:api` reads Worker bindings from gitignored `.dev.vars`, not from `.env`:
 
@@ -91,15 +91,25 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 | Piece | Status |
 |---|---|
 | Hono API (`server/src/index.ts`) | `GET /api/health`, `GET /api/state`, `PUT /api/state`. Uses Drizzle against `user_state` when the Worker binding `DATABASE_URL` is set. Otherwise the in-memory stub. Same `AppState` JSON either way, including the v1 fields. |
-| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one fixed user id (`00000000-0000-0000-0000-000000000001`). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql`, then `0002_v1.sql`, then `0003_later.sql`. |
+| Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one Better Auth user. `"user".id` is `text` (not uuid). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables yet. SQL: `0001_init.sql`, `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`. |
 | Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
 | Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
-| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*"]`. SPA paths that are not files return `index.html`. workers.dev: https://take-your-day-api.humzab.workers.dev. Custom domain, once attached: https://take-your-day.humza.website. The Pages project is not deleted by this repo. |
+| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*"]`. SPA paths that are not files return `index.html`. Live: https://take-your-day.humza.website. workers.dev: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted. |
 | Frontend sync (`src/lib/store.ts`) | Production with `VITE_API_URL` unset uses same-origin `/api`. A set `VITE_API_URL` is an absolute origin. Health check as described above. |
 
-Auth is not built. The fixed user id is a placeholder until accounts exist.
+## Sign-in
 
-CORS allows `https://take-your-day.pages.dev` and its subdomains, `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost. Same-origin `/api` does not need CORS. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins. Do not put that domain in the toml, and do not reflect an arbitrary `Origin`.
+Better Auth on the Worker. Magic link email is sent by Resend from `Take Your Day <reminders@humza.website>` (`AUTH_EMAIL_FROM`). Google appears only when both Google secrets are set. No passwords. `/api/health` and `GET /api/auth/config` are public. `/api/state` returns 401 without a session and reads only that user's row.
+
+How someone gets an account: open the site, enter an email, open the link. The first success creates the user.
+
+How Humza's existing data moves: set `OWNER_EMAIL` to the mailbox he will use, run Migrate (`0004_auth.sql`), deploy, then sign in once with that email. The hook rewrites `user_state.user_id` from `00000000-0000-0000-0000-000000000001` to his new `user.id` only if he has no row yet. Until then nobody can read that row. A later sign-in does not move it again. A different email never receives it.
+
+`user.id` is the `"user".id` text primary key Better Auth generates. It is not a uuid. `user_state.user_id` is that same string.
+
+Google OAuth redirect URI: `https://take-your-day.humza.website/api/auth/callback/google` (`BETTER_AUTH_URL` + `/api/auth/callback/google`). JavaScript origin: `https://take-your-day.humza.website`. Resend domain `humza.website` is already verified; the from-address must stay on that domain.
+
+CORS allows `https://take-your-day.pages.dev` and its subdomains (harmless; Pages no longer serves the app), `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost, with credentials. Same-origin `/api` does not need CORS. An optional Worker var `CORS_ORIGIN` (comma-separated) adds further origins. Do not reflect an arbitrary `Origin`. Cookies stay SameSite=Lax.
 
 ## Migrations
 
@@ -107,7 +117,7 @@ SQL files live in `server/src/db/migrations/`. Name the next file with the next 
 
 `npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) if needed. Each new file runs in one transaction with the insert that records it. A file already recorded is skipped. The log says `applied <file>` or `skipped <file>`. The connection string is not printed.
 
-`0001_init.sql` is already on the live database. It uses `CREATE TABLE IF NOT EXISTS`, so the first tracked run applies it again, records it, then continues with `0002_v1.sql` and `0003_later.sql`. Those files only add columns and tables with `IF NOT EXISTS`, so they are safe on a database that already has `0001`.
+`0001_init.sql` is already on the live database. It uses `CREATE TABLE IF NOT EXISTS`, so the first tracked run applies it again, records it, then continues with `0002_v1.sql`, `0003_later.sql`, and `0004_auth.sql`. Those files only add columns and tables with `IF NOT EXISTS`. `0004_auth.sql` does not drop or rewrite the legacy `user_state` row.
 
 From GitHub: Actions → **Migrate** → **Run workflow**. That uses the `DATABASE_URL` repository secret. The workflow is dispatch-only, and a second run waits instead of overlapping.
 
@@ -128,7 +138,12 @@ Secrets never go in git and never go in `wrangler.worker.toml`. `account_id` is 
 | `DATABASE_URL` | GitHub Actions secret **and** the Worker secret of the same name. Neon connection string. Also used by the Migrate workflow and by `npm run db:migrate`. |
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret. Locally: `wrangler login`, or this token in the shell. Not in `.env.deploy`. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret. Locally: gitignored `.env.deploy` (copy from `.env.deploy.example`). |
-| `VITE_API_URL` | Optional. Locally: the environment, `.env`, or `.env.deploy`. Public origin, no path and no trailing slash. The Deploy workflow builds with it empty so the app calls same-origin `/api`. Set it only when a build should call a specific origin, such as https://take-your-day-api.humzab.workers.dev. |
+| `VITE_API_URL` | Optional. Locally: the environment, `.env`, or `.env.deploy`. Public origin, no path and no trailing slash. The Deploy workflow builds with it empty so the app calls same-origin `/api`. |
+| `BETTER_AUTH_SECRET` | GitHub Actions secret and Worker secret. `openssl rand -base64 32`. Required. Do not invent a value in git. |
+| `RESEND_API_KEY` | GitHub Actions secret and Worker secret. Required. Domain `humza.website` is verified in Resend. |
+| `OWNER_EMAIL` | GitHub Actions secret and Worker secret. The email that should receive the legacy row. Required. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Worker secrets. Set both or neither. Redirect URI `https://take-your-day.humza.website/api/auth/callback/google`. |
+| `AUTH_EMAIL_FROM`, `BETTER_AUTH_URL` | Public Worker vars in `wrangler.worker.toml`. From-address `Take Your Day <reminders@humza.website>`. URL `https://take-your-day.humza.website`. |
 
 The Deploy workflow no longer deploys Pages. The token still needs to be able to deploy the Worker and, when `attach_domain` is true, to look up the zone `humza.website` and `PUT /accounts/{account_id}/workers/domains`. A token that cannot attach the hostname does not fail the deploy: the step prints the API error and continues. Workers Scripts Edit and Account read cover the Worker deploy. Zone read plus Workers custom-domain edit cover the attach. The previous Pages Edit permission is unused by this workflow.
 
@@ -136,11 +151,11 @@ The Deploy workflow no longer deploys Pages. The token still needs to be able to
 
 The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. A push to `main` does not deploy. It does not delete the Pages project.
 
-1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `DATABASE_URL` are set on `Hum2a/take-your-day`. Do not recreate them with a guessed value.
+1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` are set. Do not recreate them with a guessed value. `RESEND_API_KEY` is already set. Google secrets are optional.
 2. Actions → **Deploy** → **Run workflow** on the branch to ship. Input `attach_domain` defaults to true.
-3. The job builds the frontend with `VITE_API_URL` empty, then `wrangler deploy -c wrangler.worker.toml` (static assets plus the API). It runs `printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL -c wrangler.worker.toml` so the value is not echoed.
+3. The job builds the frontend with `VITE_API_URL` empty, then `wrangler deploy -c wrangler.worker.toml` (static assets plus the API). It sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set) so the values are not echoed.
 4. If `attach_domain` is true, it looks up the zone `humza.website` and `PUT`s `take-your-day.humza.website` onto Worker `take-your-day-api`. If that fails because the hostname is still on Pages, the log prints the API error as a warning and the job continues. workers.dev still serves the app. There is no `routes` custom domain in the toml, because a failed attach there would fail `wrangler deploy`.
-5. Smoke checks hit the workers.dev URL: `/api/health` must report `ok: true` and `database: "neon"`, `/` and `/mementos` return the app HTML, `/manifest.webmanifest` and `/sw.js` return 200, and `/api/state` is read and written back only when a row already exists (the API has one fixed user, so a fresh test body would replace real state). If there is no row, the check says so and does not `PUT`. When the domain attach succeeded, the same checks run against https://take-your-day.humza.website if it resolves; a DNS or certificate failure there is a warning, not a failed job. The state check on the custom domain is a read, not a second write.
+5. Smoke checks hit the workers.dev URL: `/api/health` must report `ok: true` and `database: "neon"`, `/` and `/mementos` return the app HTML, `/manifest.webmanifest` and `/sw.js` return 200, and unauthenticated `GET` and `PUT /api/state` return 401. The script does not write state. When the domain attach succeeded, the same checks run against https://take-your-day.humza.website if it resolves; a DNS or certificate failure there is a warning, not a failed job.
 
 From a machine, after `.env.deploy` exists and Wrangler is authenticated:
 
@@ -193,6 +208,10 @@ take-your-day/
     src/db/migrations/0001_init.sql
     src/db/migrations/0002_v1.sql
     src/db/migrations/0003_later.sql  # later-tier fields/tables — apply after 0002
+    src/db/migrations/0004_auth.sql   # Better Auth tables. Does not rewrite user_state.
+    src/auth.ts               # Better Auth (magic link, optional Google)
+    src/email.ts              # Resend HTTP helper
+    src/claim.ts              # OWNER_EMAIL legacy row claim
   scripts/                    # deploy-api, deploy-web, smoke-worker, attach-worker-domain, db-migrate
   .github/workflows/deploy.yml
   .github/workflows/migrate.yml
@@ -207,9 +226,8 @@ take-your-day/
 
 - The Windows/desktop layout is the phone column centred on a dark background — intentional, not a bug.
 - Undoing a completed task removes the completion but does not claw back XP (deliberate — see the comment in `App.tsx`).
-- Without a `DATABASE_URL` binding, server-side state is in memory and dies with the isolate. localStorage still works. With the binding, the row in `user_state` is the server copy. There is still one fixed user and no auth.
+- Without a `DATABASE_URL` binding, server-side state is in memory and dies with the isolate. localStorage still works. With the binding, each signed-in user has their own `user_state` row. The legacy row stays unread until `OWNER_EMAIL` signs in.
 - The normalized tables (`tasks`, `confidants`, `day_logs`, and the v1 tables) are not filled by the API yet. v1 data rides inside the `user_state` JSON.
 - API routes are unit-tested with a mocked database. There is no browser e2e and no test that talks to a real Neon host.
 - Not installed or played on a real phone in this environment.
-- The Pages project `take-your-day` is still in the account until someone deletes it after the Worker custom domain is verified. This repo does not delete it.
-- https://take-your-day.humza.website is not verified by this change. The Deploy workflow attaches it and smoke-checks it when DNS answers.
+- The Pages project is deleted. The live site is https://take-your-day.humza.website on the Worker. This change does not deploy or migrate the live database.

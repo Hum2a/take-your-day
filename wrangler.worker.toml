@@ -25,3 +25,10 @@ not_found_handling = "single-page-application"
 # /api/* always hits Hono. Everything else is an asset, with index.html
 # for paths that are not files (the SPA has no server routes).
 run_worker_first = ["/api/*"]
+
+# Public, non-secret. Magic-link From address is on the verified Resend
+# domain humza.website. BETTER_AUTH_URL is the public origin cookies and
+# OAuth callbacks use. Override both in gitignored .dev.vars for wrangler dev.
+[vars]
+AUTH_EMAIL_FROM = "Take Your Day <reminders@humza.website>"
+BETTER_AUTH_URL = "https://take-your-day.humza.website"

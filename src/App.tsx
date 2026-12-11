@@ -43,7 +43,22 @@ import {
   xpToNextRank,
   XP_PER_RANK,
 } from './lib/logic'
-import { checkApi, exportJSON, loadLocal, pullFromApi, pushToApi, saveLocal, type SyncStatus } from './lib/store'
+import {
+  checkApi,
+  exportJSON,
+  fetchAuthConfig,
+  fetchSession,
+  hasUserData,
+  loadLocal,
+  pullFromApi,
+  pushToApi,
+  requestMagicLink,
+  saveLocal,
+  signOutAccount,
+  startGoogleSignIn,
+  type AuthUser,
+  type SyncStatus,
+} from './lib/store'
 import {
   addDaysISO,
   daysUntil,
@@ -182,6 +197,17 @@ export default function App() {
     )
   }
   const [sync, setSync] = useState<SyncStatus>('local')
+  const [apiUp, setApiUp] = useState(false)
+  const [session, setSession] = useState<AuthUser | null>(null)
+  const [googleOn, setGoogleOn] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [accountPrompt, setAccountPrompt] = useState<null | 'upload' | 'conflict'>(null)
+  const [signInEmail, setSignInEmail] = useState('')
+  const [signInNote, setSignInNote] = useState('')
+  const [signInBusy, setSignInBusy] = useState(false)
+  const pendingRemote = useRef<AppState | null>(null)
+  const stateRef = useRef(state)
+  stateRef.current = state
   const [rankUps, setRankUps] = useState<{ key: StatKey; rank: number }[]>([])
   const [confidantRankUp, setConfidantRankUp] = useState<Confidant | null>(null)
   const [memoryText, setMemoryText] = useState('')
@@ -198,23 +224,59 @@ export default function App() {
   const [aoaShownDates, setAoaShownDates] = useState<string[]>([])
   const [newSeason, setNewSeason] = useState<number | null>(null)
 
-  // Persist locally on every change; best-effort push to the API.
+  // Persist locally on every change. Push only after sign-in reconciliation.
   useEffect(() => {
     saveLocal(state)
-    if (sync === 'synced') void pushToApi(state)
-  }, [state, sync])
+    if (pushEnabled) void pushToApi(state)
+  }, [state, pushEnabled])
 
-  // On first load, check whether an API is configured and reachable.
+  // Health, then session. Signed out stays on localStorage and does not upload.
   useEffect(() => {
     void checkApi().then(async (status) => {
-      setSync(status)
-      if (status === 'synced') {
-        const remote = await pullFromApi()
-        if (remote && remote.createdAt) {
-          // Remote wins only if it is newer than the local copy.
-          setState((cur) => (remote.createdAt >= cur.createdAt ? { ...emptyState(), ...remote } : cur))
-        }
+      if (status !== 'synced') {
+        setApiUp(false)
+        setSync(status)
+        setSession(null)
+        setPushEnabled(false)
+        return
       }
+      setApiUp(true)
+      const [who, config] = await Promise.all([fetchSession(), fetchAuthConfig()])
+      setGoogleOn(config.google)
+      setSession(who)
+      if (!who) {
+        setSync('local')
+        setPushEnabled(false)
+        return
+      }
+      const remote = await pullFromApi()
+      const local = stateRef.current
+      if (remote.kind === 'unavailable') {
+        setSync('offline')
+        setPushEnabled(false)
+        return
+      }
+      if (remote.kind === 'ok') {
+        if (hasUserData(local) && JSON.stringify(local) !== JSON.stringify(remote.state)) {
+          pendingRemote.current = remote.state
+          setAccountPrompt('conflict')
+          setSync('synced')
+          setPushEnabled(false)
+          return
+        }
+        setState({ ...emptyState(), ...remote.state })
+        setPushEnabled(true)
+        setSync('synced')
+        return
+      }
+      if (hasUserData(local)) {
+        setAccountPrompt('upload')
+        setSync('synced')
+        setPushEnabled(false)
+        return
+      }
+      setPushEnabled(true)
+      setSync('synced')
     })
   }, [])
 
@@ -517,6 +579,26 @@ export default function App() {
     }))
   }
 
+  async function submitMagicLink(event: { preventDefault(): void }) {
+    event.preventDefault()
+    const email = signInEmail.trim()
+    if (!email || signInBusy) return
+    setSignInBusy(true)
+    setSignInNote('')
+    const ok = await requestMagicLink(email)
+    setSignInBusy(false)
+    setSignInNote(ok ? 'Check your email for a sign-in link.' : 'Could not send the sign-in email.')
+  }
+
+  async function signOut() {
+    await signOutAccount()
+    setSession(null)
+    setPushEnabled(false)
+    setAccountPrompt(null)
+    setSync('local')
+    setSignInNote('')
+  }
+
   function doExport() {
     const blob = new Blob([exportJSON(state)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -550,8 +632,8 @@ export default function App() {
           <h1>Take Your Day</h1>
           <p className="date-line">{dayLabel(today)}</p>
         </div>
-        <span className={`sync-badge sync-${sync}`} title="Sync status">
-          {sync === 'synced' ? 'Synced' : sync === 'offline' ? 'Local mode — not synced' : 'Local mode'}
+        <span className={`sync-badge sync-${session && pushEnabled ? 'synced' : sync}`} title="Sync status">
+          {session && pushEnabled ? 'Synced' : sync === 'offline' ? 'Local mode — not synced' : session ? 'Signed in' : 'Local only'}
         </span>
       </header>
       <div className="microtype-rail" aria-hidden="true">
@@ -561,11 +643,54 @@ export default function App() {
         </span>
       </div>
 
-      {sync === 'offline' && (
+      {!session && (
         <p className="notice">
-          The server is configured but unreachable right now, so everything is saved on this device only. It will keep
-          working — nothing is lost.
+          Local only, not saved to an account
+          {sync === 'offline'
+            ? ' The server is configured but unreachable right now, so everything is saved on this device only.'
+            : ''}
         </p>
+      )}
+
+      {session && (
+        <p className="account-line">
+          <span>Signed in as {session.email}</span>
+          <button type="button" className="btn-ghost" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </p>
+      )}
+
+      {!session && apiUp && (
+        <form className="form-card auth-card" onSubmit={(event) => void submitMagicLink(event)}>
+          <h2>Sign in</h2>
+          <label>
+            Email
+            <input
+              type="email"
+              autoComplete="email"
+              value={signInEmail}
+              onChange={(event) => setSignInEmail(event.target.value)}
+              required
+            />
+          </label>
+          <div className="auth-actions">
+            <button type="submit" className="btn-primary" disabled={signInBusy}>
+              Email me a sign-in link
+            </button>
+            {googleOn && (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={signInBusy}
+                onClick={() => void startGoogleSignIn()}
+              >
+                Continue with Google
+              </button>
+            )}
+          </div>
+          {signInNote && <p className="hint">{signInNote}</p>}
+        </form>
       )}
 
       <main>
@@ -640,6 +765,64 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {accountPrompt && (
+        <div className="overlay" role="dialog" aria-label="Save this device to your account">
+          <div className="rankup-card">
+            {accountPrompt === 'upload' ? (
+              <>
+                <h2>Save this device?</h2>
+                <p>This account has no saved days yet. Upload this device's copy, or keep it on this device only.</p>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    setAccountPrompt(null)
+                    setPushEnabled(true)
+                  }}
+                >
+                  Save to account
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setAccountPrompt(null)}>
+                  Not now
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>This account already has days</h2>
+                <p>Use the copy saved to the account, or replace it with this device. Nothing changes until you choose.</p>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const remote = pendingRemote.current
+                    pendingRemote.current = null
+                    if (remote) setState({ ...emptyState(), ...remote })
+                    setAccountPrompt(null)
+                    setPushEnabled(true)
+                  }}
+                >
+                  Use account
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    pendingRemote.current = null
+                    setAccountPrompt(null)
+                    setPushEnabled(true)
+                  }}
+                >
+                  Replace with this device
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setAccountPrompt(null)}>
+                  Not now
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {rankUps.length > 0 && (
         <div className="overlay" role="dialog" aria-label="Rank up">

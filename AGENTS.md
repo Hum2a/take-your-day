@@ -9,13 +9,13 @@ Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agree
 ## What is already wired
 
 - `GET /api/health`, `GET /api/state`, `PUT /api/state` keep the same JSON shape the frontend already uses.
-- When the Worker binding `DATABASE_URL` is set, state is one row in `user_state` for the fixed user id `00000000-0000-0000-0000-000000000001`. There is no login. Auth is a later change; do not add it just to deploy.
+- `/api/state` requires a Better Auth session. The row key is `session.user.id`. The legacy placeholder `00000000-0000-0000-0000-000000000001` is not a session id. Do not add a second auth system.
 - The API reads `c.env.DATABASE_URL` only. It does not read `process.env`. On Workers the secret is the binding.
 - With no binding, the API uses the in-memory stub and health reports `database: "local-memory-stub"`. Local `npm run dev:api` works without Neon.
 - Health runs `select 1` when a binding is set. Success reports `database: "neon"`. A failed ping returns HTTP 503 and does not report neon.
 - `tasks`, `confidants`, `day_logs`, and the later tables are in the schema. The API does not write them. The whole `AppState` JSON lives in `user_state.state`.
 - Migrations are tracked in `schema_migrations`. See **Migrations** below. The normalized SQL is not required for `/api/health`.
-- The frontend sync logic in `src/lib/store.ts` uses `GET /api/health`. A production build with `VITE_API_URL` unset or empty calls same-origin `/api`. A non-empty `VITE_API_URL` is an absolute origin (the workers.dev URL still works; CORS allows it). Vite dev with the variable unset stays local-only. Synced means the health request returned ok. The header wording stays "Synced", "Local mode — not synced", and "Local mode".
+- The frontend sync logic in `src/lib/store.ts` uses `GET /api/health` and sends `credentials: 'include'`. A production build with `VITE_API_URL` unset or empty calls same-origin `/api`. A non-empty `VITE_API_URL` is an absolute origin. Vite dev with the variable unset stays local-only. Signed in and pushing shows "Synced". Health failed shows "Local mode — not synced". Signed out shows "Local only, not saved to an account" and does not PUT.
 - `public/sw.js` does not cache `/api/*`. Keep it that way. The manifest stays installable (`display: standalone`).
 
 ## Secrets and variables
@@ -26,6 +26,12 @@ Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agree
 | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret | Also the local shell if you are not using `wrangler login`. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret, and gitignored `.env.deploy` for local deploys | Passed into Wrangler at deploy time. Do not put it in `wrangler.worker.toml`. |
 | `VITE_API_URL` | Optional. `.env` or `.env.deploy` for a local build. Not required by the Deploy workflow. | Public origin, no path, no trailing slash. Empty means same-origin `/api` in a production build, and local-only in Vite dev. |
+| `BETTER_AUTH_SECRET` | GitHub Actions secret, then Worker secret | `openssl rand -base64 32`. Never invent or commit a value. Required. |
+| `RESEND_API_KEY` | GitHub Actions secret, then Worker secret | Resend API key. Sending domain `humza.website` is already verified. Required. |
+| `OWNER_EMAIL` | GitHub Actions secret, then Worker secret | The mailbox that should receive the legacy `user_state` row on first sign-in. Required. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | GitHub Actions secrets, then Worker secrets | Optional, and only together. Redirect URI `https://take-your-day.humza.website/api/auth/callback/google`. |
+| `AUTH_EMAIL_FROM` | Worker var in `wrangler.worker.toml` | Default `Take Your Day <reminders@humza.website>`. Public. |
+| `BETTER_AUTH_URL` | Worker var in `wrangler.worker.toml` | `https://take-your-day.humza.website`. Public. Local `.dev.vars` may set `http://127.0.0.1:8787`. |
 
 Workers Scripts Edit and Account read cover `wrangler deploy`. Attaching the custom domain also needs zone read for `humza.website` and Workers custom-domain edit (`PUT /accounts/{account_id}/workers/domains`). If that call fails, the workflow prints the API error and continues. It does not deploy Pages.
 
@@ -35,15 +41,15 @@ Optional Worker var `CORS_ORIGIN`: comma-separated extra browser origins. Alread
 
 ## Deploy
 
-Do not deploy from a cloud agent unless the user explicitly asks. The GitHub workflow is dispatch-only, so a push or merge to `main` does not deploy. Do not delete the Pages project.
+Do not deploy from a cloud agent unless the user explicitly asks. The GitHub workflow is dispatch-only, so a push or merge to `main` does not deploy.
 
-Live fallback: https://take-your-day-api.humzab.workers.dev (Worker name unchanged, so the `DATABASE_URL` secret and this host stay). Intended custom domain, once the workflow attaches it and the smoke check passes: https://take-your-day.humza.website. https://take-your-day.pages.dev remains until that Pages project is removed after live verification.
+Live app and API: https://take-your-day.humza.website (same-origin `/api`). workers.dev fallback: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted. `pages.dev` stays on the CORS list so an old tab is not a hard error.
 
-1. Confirm the three repository secrets above exist.
+1. Confirm `DATABASE_URL`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` exist. Google is optional and must be both secrets or neither.
 2. Actions → **Deploy** → **Run workflow** on the branch to ship. `attach_domain` defaults to true. From the CLI: `gh workflow run deploy.yml --ref <branch>`. To skip the domain: `gh workflow run deploy.yml --ref <branch> -f attach_domain=false`.
-3. The workflow builds the frontend with `VITE_API_URL` empty, deploys the Worker (`wrangler-action@v3`, config `wrangler.worker.toml`, assets in `dist/`), then pushes `DATABASE_URL` with `wrangler secret put` on stdin.
+3. The workflow builds the frontend with `VITE_API_URL` empty, deploys the Worker (`wrangler-action@v3`, config `wrangler.worker.toml`, assets in `dist/`), then pushes `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` with `wrangler secret put` on stdin. Google secrets are set only when both are present.
 4. The attach step looks up zone `humza.website` and PUTs the hostname onto `take-your-day-api`. Failure is a `::warning::` with the API error body. The job still smoke-checks workers.dev.
-5. Smoke checks (`scripts/smoke-worker.mjs`) require `/api/health` to report `ok: true` and `database: "neon"`, HTML from `/` and `/mementos`, 200 from `/manifest.webmanifest` and `/sw.js`, and a `GET` + `PUT` of the existing `/api/state` body. There is one `user_state` row (`FIXED_USER_ID`). The check does not write a new payload. If the row is missing it skips the write. The custom domain is checked only when attach reported success, and only if the host resolves; that state check is a read.
+5. Smoke checks (`scripts/smoke-worker.mjs`) require `/api/health` to report `ok: true` and `database: "neon"`, HTML from `/` and `/mementos`, 200 from `/manifest.webmanifest` and `/sw.js`, and unauthenticated `GET` and `PUT /api/state` to return 401. The script does not write state. The custom domain is checked only when attach reported success, and only if the host resolves.
 
 Local equivalents, once `.env.deploy` exists and the token is in the environment or `wrangler login`:
 
@@ -62,7 +68,19 @@ Add `server/src/db/migrations/0004_short_name.sql` (next number, lowercase words
 
 `npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) and applies only files that are not recorded. Each file and its insert run in one transaction. Logs are `applied <file>` or `skipped <file>`. It never prints `DATABASE_URL`.
 
-`0001_init.sql` is already on the live database and is safe to run again (`IF NOT EXISTS`). The first tracked run records it, then applies `0002_v1.sql` and `0003_later.sql`, which only add columns and tables with `IF NOT EXISTS`.
+`0001_init.sql` is already on the live database and is safe to run again (`IF NOT EXISTS`). The first tracked run records it, then applies `0002_v1.sql` and `0003_later.sql`, which only add columns and tables with `IF NOT EXISTS`. `0004_auth.sql` adds Better Auth tables the same way. Migrate picks it up by filename. Do not rewrite `migrate.yml`.
+
+## Auth
+
+Sign-in is Better Auth (`server/src/auth.ts`) on the Worker. Email magic link goes out through Resend (`server/src/email.ts`). Google is on only when both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. There are no passwords. Session expiry stays at the library default (7 days, refresh after 1 day). Cookies are httpOnly, Secure on https, SameSite=Lax, first-party on the Worker origin.
+
+A person gets an account by opening the app and requesting a magic link, or by Google when that is configured. The first successful sign-in creates the `"user"` row.
+
+**`user.id` for a later reminders PR:** table `"user"`, column `id`, PostgreSQL `text` primary key. Better Auth generates that string. It is not a uuid. `user_state.user_id` stores the same text. There is no foreign key from `user_state` to `"user"`, so the legacy row can exist before any account. A later `notification_settings.user_id` should be `text` referencing `"user"(id)`.
+
+**Legacy row:** `user_state.user_id = 00000000-0000-0000-0000-000000000001` is Humza's pre-auth data. Nobody can read it through `/api/state` until it is claimed. On sign-in, if the session email matches `OWNER_EMAIL` (trim, lowercase) and that user has no `user_state` row yet, one `UPDATE` moves the legacy row to the new `user.id`. A later sign-in does not move it again. A different email never receives it. If that user already has a row, the legacy row stays unreadable.
+
+Google redirect URI, when `BETTER_AUTH_URL` is the custom domain: `https://take-your-day.humza.website/api/auth/callback/google`. JavaScript origin: `https://take-your-day.humza.website`. Resend from-address must be on `humza.website`.
 
 GitHub: Actions → **Migrate** → **Run workflow** (dispatch-only, concurrency group `db-migrate`, Node 22, `DATABASE_URL` secret). Locally: `npm run db:migrate` with `DATABASE_URL` in the environment or gitignored `.env`. Do not run it against a database you were not given. `npm run db:push` is still the drizzle-kit schema push.
 

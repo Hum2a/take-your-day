@@ -1,12 +1,11 @@
 // Smoke-check one origin of the Take Your Day Worker.
-// Does not print AppState bodies. A preserve round-trip writes back the
-// body it just read, because PUT /api/state replaces the single user_state row.
+// Does not print AppState bodies. /api/state requires a session, so this
+// script does not read or write state. Both --state modes expect 401.
 //
 //   node scripts/smoke-worker.mjs --base http://127.0.0.1:8787 \
 //     --expect-database local-memory-stub --state read
 //
-// --state preserve  GET, and when a row exists PUT that same JSON and GET again
-// --state read      GET only. 404 "no state saved yet" is a skip, not a failure
+// --state preserve|read  unauthenticated GET and PUT /api/state must be 401
 // --allow-unresolved  DNS/TLS/connection failures exit 0 with a warning
 
 import { argv, exit } from 'node:process'
@@ -106,14 +105,6 @@ function assertHtml(label, result) {
   }
 }
 
-function stable(value) {
-  if (Array.isArray(value)) return value.map(stable)
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])]))
-  }
-  return value
-}
-
 async function checkHealth() {
   let last = 'no response'
   for (let attempt = 1; attempt <= retries; attempt++) {
@@ -156,73 +147,33 @@ async function checkAsset(path, typePattern, extra) {
   if (extra) extra(text)
 }
 
-function isNoState(result) {
-  if (!result.response || result.response.status !== 404) return false
-  try {
-    const body = JSON.parse(result.body.toString('utf8'))
-    return body.error === 'no state saved yet'
-  } catch {
-    return false
+async function expectUnauthorized(method) {
+  const result = await request('/api/state', method === 'GET' ? undefined : {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  })
+  if (result.error) fail(`${method} /api/state request error: ${result.error.message}`)
+  const text = result.body.toString('utf8')
+  console.log(`${method} /api/state status=${result.response.status}`)
+  if (result.response.status !== 401) {
+    console.log(text)
+    fail(`${method} /api/state expected 401 without a session, got ${result.response.status}`)
   }
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    fail(`${method} /api/state 401 was not JSON`)
+  }
+  if (body.error !== 'unauthorized') fail(`${method} /api/state did not return unauthorized`)
 }
 
 async function checkState() {
-  if (stateMode === 'read' || stateMode === 'preserve') {
-    const got = await request('/api/state')
-    if (got.error) fail(`/api/state request error: ${got.error.message}`)
-    console.log(`GET /api/state status=${got.response.status} bytes=${got.body.length}`)
-    if (isNoState(got)) {
-      console.log('WARN: GET /api/state returned 404 no state saved yet. Skipped PUT so the single user_state row is not created.')
-      return
-    }
-    if (got.response.status !== 200) fail(`/api/state expected 200 or the no-state 404, got ${got.response.status}`)
-    let original
-    try {
-      original = JSON.parse(got.body.toString('utf8'))
-    } catch {
-      fail('/api/state 200 was not JSON')
-    }
-    if (!original || !Array.isArray(original.tasks) || !Array.isArray(original.confidants)) {
-      fail('/api/state JSON is not AppState')
-    }
-    if (stateMode === 'read') {
-      console.log('GET /api/state returned AppState. No write.')
-      return
-    }
-    const put = await request('/api/state', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(original),
-    })
-    if (put.error) fail(`PUT /api/state request error: ${put.error.message}`)
-    const putText = put.body.toString('utf8')
-    console.log(`PUT /api/state status=${put.response.status}`)
-    if (put.response.status !== 200) {
-      console.log(putText)
-      fail('PUT /api/state did not return 200')
-    }
-    let putBody
-    try {
-      putBody = JSON.parse(putText)
-    } catch {
-      fail('PUT /api/state body was not JSON')
-    }
-    if (putBody.ok !== true) fail('PUT /api/state did not return ok: true')
-    const again = await request('/api/state')
-    if (again.error) fail(`second GET /api/state request error: ${again.error.message}`)
-    console.log(`GET /api/state after PUT status=${again.response.status} bytes=${again.body.length}`)
-    if (again.response.status !== 200) fail('GET after PUT was not 200')
-    let next
-    try {
-      next = JSON.parse(again.body.toString('utf8'))
-    } catch {
-      fail('GET after PUT was not JSON')
-    }
-    if (JSON.stringify(stable(original)) !== JSON.stringify(stable(next))) {
-      fail('GET after PUT did not match the body that was written back')
-    }
-    console.log('state round-trip matched (body not printed)')
-  }
+  // preserve and read both mean: no cookie, no write.
+  await expectUnauthorized('GET')
+  await expectUnauthorized('PUT')
+  console.log(`unauthenticated /api/state is 401 (state=${stateMode}, nothing written)`)
 }
 
 const htmlHeaders = { headers: { accept: 'text/html' } }

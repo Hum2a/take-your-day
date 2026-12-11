@@ -1,46 +1,42 @@
 // Hono API for Take Your Day. Runs on Cloudflare Workers.
 //
 // DATABASE_URL is a Worker secret on `c.env` (wrangler secret put). It is not
-// read from process.env: on Workers the secret is the env binding, and a
-// local process.env value must not silently point tests or a misconfigured
-// Worker at a database. With no binding, the in-memory stub is used so
-// `wrangler dev` still works. Auth is a later step — the MVP is one fixed user.
+// read from process.env. With no binding, the in-memory stub is used so
+// `wrangler dev` still works. /api/state requires a Better Auth session and
+// reads only that user's row. /api/health stays public.
 
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { eq, sql } from 'drizzle-orm'
 import type { AppState } from '../../src/lib/types.ts'
+import * as auth from './auth.ts'
+import { AuthStoreError, authPublicConfig, handleAuth, resetAuthForTests, type AuthBindings, type SessionUser } from './auth.ts'
+import { FIXED_USER_ID } from './claim.ts'
 import { getDb } from './db.ts'
 import { userState } from './db/schema.ts'
+import { readMemoryState, resetMemoryStates, seedLegacyMemoryState, writeMemoryState } from './state-store.ts'
 
-type Bindings = {
-  /** Neon connection string. Worker secret. Never committed. */
-  DATABASE_URL?: string
-  /** Optional comma-separated extra browser origins (custom domain). */
-  CORS_ORIGIN?: string
-}
+export type { AuthBindings }
+export { FIXED_USER_ID, seedLegacyMemoryState }
 
-/** Single-user MVP. Replace with a real user id when auth exists. */
-export const FIXED_USER_ID = '00000000-0000-0000-0000-000000000001'
+type Bindings = AuthBindings
 
 const PAGES_HOST = 'take-your-day.pages.dev'
 
 /**
- * Hosts that serve this app and may call the API on another origin.
- * Same-origin `/api` does not need CORS. These stay allowed so a build
- * whose VITE_API_URL is still the workers.dev URL works from the custom
- * domain, from workers.dev, and from the existing Pages host.
+ * Hosts that may call the API from another origin.
+ * Same-origin `/api` on the Worker does not need CORS. pages.dev is kept
+ * so an old tab is not rejected; it no longer serves this app.
  */
 const EXACT_APP_HOSTS = new Set([
   'take-your-day.humza.website',
   'take-your-day-api.humzab.workers.dev',
 ])
 
-let memoryState: AppState | null = null
-
-/** Test hook. The stub keeps one row in the isolate, same as a Worker. */
+/** Test hook. Clears the stub and the in-memory auth tables. */
 export function resetMemoryState(): void {
-  memoryState = null
+  resetMemoryStates()
+  resetAuthForTests()
 }
 
 function databaseUrl(env: Bindings | undefined): string | undefined {
@@ -84,6 +80,19 @@ function invalidState(body: AppState | null): boolean {
   return !body || !Array.isArray(body.tasks) || !Array.isArray(body.confidants)
 }
 
+async function requireUser(request: Request, env: Bindings): Promise<SessionUser | Response> {
+  try {
+    const user = await auth.getSessionUser(request, env)
+    if (!user) return Response.json({ error: 'unauthorized' }, { status: 401 })
+    return user
+  } catch (error) {
+    if (error instanceof AuthStoreError) {
+      return Response.json({ error: 'database unreachable' }, { status: 503 })
+    }
+    throw error
+  }
+}
+
 const app = new Hono<{ Bindings: Bindings }>()
 
 app.use(
@@ -94,13 +103,15 @@ app.use(
       const extra = (c.env as Bindings | undefined)?.CORS_ORIGIN
       return isAllowedOrigin(origin, extra) ? origin : null
     },
-    allowMethods: ['GET', 'PUT', 'OPTIONS', 'HEAD'],
+    credentials: true,
+    allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS', 'HEAD'],
     allowHeaders: ['Content-Type'],
     maxAge: 86400,
   }),
 )
 
 app.get('/api/health', async (c) => {
+  const auth = authPublicConfig(c.env)
   const url = databaseUrl(c.env)
   if (!url) {
     return c.json({
@@ -108,6 +119,7 @@ app.get('/api/health', async (c) => {
       service: 'take-your-day',
       database: 'local-memory-stub',
       version: '0.1.0-mvp',
+      auth,
     })
   }
 
@@ -119,9 +131,9 @@ app.get('/api/health', async (c) => {
       service: 'take-your-day',
       database: 'neon',
       version: '0.1.0-mvp',
+      auth,
     })
   } catch {
-    // A configured but unreachable database must not look healthy.
     return c.json(
       {
         ok: false,
@@ -129,22 +141,31 @@ app.get('/api/health', async (c) => {
         database: 'local-memory-stub',
         error: 'database unreachable',
         version: '0.1.0-mvp',
+        auth,
       },
       503,
     )
   }
 })
 
+app.get('/api/auth/config', (c) => c.json(authPublicConfig(c.env)))
+
+app.on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw, c.env))
+
 app.get('/api/state', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+
   const url = databaseUrl(c.env)
   if (!url) {
-    if (!memoryState) return c.json({ error: 'no state saved yet' }, 404)
-    return c.json(memoryState)
+    const state = readMemoryState(user.id)
+    if (!state) return c.json({ error: 'no state saved yet' }, 404)
+    return c.json(state)
   }
 
   try {
     const db = getDb(url)
-    const rows = await db.select().from(userState).where(eq(userState.userId, FIXED_USER_ID)).limit(1)
+    const rows = await db.select().from(userState).where(eq(userState.userId, user.id)).limit(1)
     const row = rows[0]
     if (!row) return c.json({ error: 'no state saved yet' }, 404)
     return c.json(row.state)
@@ -154,6 +175,9 @@ app.get('/api/state', async (c) => {
 })
 
 app.put('/api/state', async (c) => {
+  const user = await requireUser(c.req.raw, c.env)
+  if (user instanceof Response) return user
+
   const body = await c.req.json<AppState>().catch(() => null)
   if (invalidState(body) || !body) {
     return c.json({ error: 'invalid state: expected AppState JSON' }, 400)
@@ -161,7 +185,7 @@ app.put('/api/state', async (c) => {
 
   const url = databaseUrl(c.env)
   if (!url) {
-    memoryState = body
+    writeMemoryState(user.id, body)
     return c.json({ ok: true, savedAt: new Date().toISOString() })
   }
 
@@ -171,7 +195,7 @@ app.put('/api/state', async (c) => {
     await db
       .insert(userState)
       .values({
-        userId: FIXED_USER_ID,
+        userId: user.id,
         state: body,
         updatedAt: savedAt,
       })

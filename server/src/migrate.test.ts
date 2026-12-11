@@ -85,7 +85,7 @@ describe('applyMigrations', () => {
 
 describe('migration files', () => {
   it('keeps 0002 and 0003 safe to apply after 0001', () => {
-    for (const name of ['0002_v1.sql', '0003_later.sql']) {
+    for (const name of ['0002_v1.sql', '0003_later.sql', '0004_auth.sql']) {
       const source = readFileSync(new URL(`./db/migrations/${name}`, import.meta.url), 'utf8')
       const statements = splitSql(source)
       expect(statements.length).toBeGreaterThan(0)
