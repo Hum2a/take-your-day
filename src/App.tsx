@@ -64,6 +64,7 @@ import {
   validateImport,
   type SyncStatus,
 } from './lib/store'
+import { APP_VERSION, CURRENT_THEME } from './lib/themes'
 import {
   addDaysISO,
   daysUntil,
@@ -1066,6 +1067,9 @@ export default function App() {
             }}
           />
         </label>
+        <p className="version-line">
+          Take Your Day v{APP_VERSION} · {CURRENT_THEME.label}
+        </p>
       </footer>
 
       {showOnboarding && <Onboarding onSampleDay={handleSampleDay} onStartEmpty={dismissOnboarding} />}
