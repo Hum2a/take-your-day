@@ -178,6 +178,19 @@ async function checkState() {
 
 const htmlHeaders = { headers: { accept: 'text/html' } }
 
+// A deleted hashed bundle must be a real 404. The SPA fallback would answer
+// index.html with 200 and blank any page or service worker that still asks for it.
+async function checkMissingAsset() {
+  const path = '/assets/index-smoke-missing.js'
+  const result = await request(path)
+  if (result.error) fail(`${path} request error: ${result.error.message}`)
+  const type = header(result.response, 'content-type')
+  console.log(`GET ${path} status=${result.response.status} content-type=${type}`)
+  if (result.response.status !== 404 || /text\/html/i.test(type)) {
+    fail(`${path} expected 404 non-HTML, got ${result.response.status} ${type}`)
+  }
+}
+
 console.log(`Smoke ${base} expect database=${expectDatabase} state=${stateMode}`)
 await checkHealth()
 assertHtml('GET /', await request('/', htmlHeaders))
@@ -193,5 +206,6 @@ await checkAsset('/sw.js', /javascript/i, (text) => {
     fail('sw.js does not skip /api/')
   }
 })
+await checkMissingAsset()
 await checkState()
 console.log(`Smoke ok ${base}`)

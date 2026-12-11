@@ -24,10 +24,13 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 # /api/* always hits Hono. Everything else is an asset, with index.html
 # for paths that are not files (the SPA has no server routes).
+# /assets/* goes through the Worker only to turn a missing hashed file into a
+# real 404 (SPA fallback would return index.html with 200 and blank a stale
+# installed copy). Existing files are still served by Static Assets.
 # /__scheduled is only special under `wrangler dev --test-scheduled`.
 # In production it is not a cron trigger. Listing it here lets that dev
 # request reach the Worker instead of the SPA fallback.
-run_worker_first = ["/api/*", "/__scheduled"]
+run_worker_first = ["/api/*", "/__scheduled", "/assets/*"]
 
 # Public, non-secret. Magic-link From address is on the verified Resend
 # domain humza.website. BETTER_AUTH_URL is the public origin cookies and
@@ -35,6 +38,10 @@ run_worker_first = ["/api/*", "/__scheduled"]
 [vars]
 AUTH_EMAIL_FROM = "Take Your Day <reminders@humza.website>"
 BETTER_AUTH_URL = "https://take-your-day.humza.website"
+
+# Workers Logs (free tier) so a failed load on a device can be traced afterwards.
+[observability]
+enabled = true
 
 # One Cron Trigger on this same Worker. Workers Free includes Cron Triggers.
 # Free-plan cron CPU time is 10 ms, and a cron has 50 subrequests. Waiting on
