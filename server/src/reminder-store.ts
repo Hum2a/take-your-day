@@ -57,7 +57,8 @@ export interface ReminderStore {
   markSent(key: SendKey): Promise<void>
   markFailed(key: SendKey): Promise<void>
   takeTestSlot(userId: string, now: Date): Promise<boolean>
-  listDueCandidates(): Promise<DueCandidate[]>
+  listDueCandidates(now: Date): Promise<DueCandidate[]>
+  listClaimed(userIds: string[]): Promise<SendKey[]>
 }
 
 export type SqlQuery = (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>
@@ -91,6 +92,34 @@ VALUES ($1, false, $2::timestamptz)
 ON CONFLICT (user_id) DO NOTHING
 RETURNING user_id`
 
+/** Users loaded on one cron tick. Workers Free allows 10 ms of CPU per cron. */
+export const DUE_USER_BATCH = 8
+
+export function dueBatchSlot(now: Date): string {
+  return String(Math.floor(now.getTime() / (15 * 60 * 1000)))
+}
+
+function mixHash(value: string): number {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return hash >>> 0
+}
+
+/** Stable cap for one tick. A later 15-minute slot reorders who is first. */
+export function selectDueUserIds(userIds: string[], now: Date, limit = DUE_USER_BATCH): string[] {
+  const slot = dueBatchSlot(now)
+  return [...userIds]
+    .sort((left, right) => {
+      const byHash = mixHash(`${left}\n${slot}`) - mixHash(`${right}\n${slot}`)
+      if (byHash !== 0) return byHash
+      return left < right ? -1 : left > right ? 1 : 0
+    })
+    .slice(0, limit)
+}
+
 const DUE_SQL = `SELECT
   ns.user_id,
   ns.email AS settings_email,
@@ -99,15 +128,20 @@ const DUE_SQL = `SELECT
   ns.evening_time,
   u.email AS account_email,
   us.state AS state,
-  ir.item_kind,
-  ir.item_id,
-  ir.reminder
+  json_agg(json_build_object(
+    'item_kind', ir.item_kind,
+    'item_id', ir.item_id,
+    'reminder', ir.reminder
+  )) AS reminders
 FROM notification_settings ns
 JOIN "user" u ON u.id = ns.user_id
 JOIN user_state us ON us.user_id = ns.user_id
 JOIN item_reminders ir ON ir.user_id = ns.user_id
+  AND ir.reminder IN ('morning-of', 'night-before')
 WHERE ns.email_enabled = true
-  AND ir.reminder IN ('morning-of', 'night-before')`
+GROUP BY ns.user_id, ns.email, ns.timezone, ns.morning_time, ns.evening_time, u.email, us.state
+ORDER BY md5(ns.user_id || $1::text)
+LIMIT ${DUE_USER_BATCH}`
 
 type MemorySettings = StoredSettings & { lastTestAt: number | null }
 
@@ -194,19 +228,28 @@ const memoryStore: ReminderStore = {
     settingsByUser.set(userId, { ...current, lastTestAt: now.getTime() })
     return true
   },
-  async listDueCandidates() {
+  async listDueCandidates(now) {
     const accounts = new Map(listMemoryAuthUsers().map((user) => [user.id, user.email]))
-    const candidates: DueCandidate[] = []
+    const ready: string[] = []
     for (const [userId, settings] of settingsByUser) {
       if (!settings.emailEnabled) continue
-      const accountEmail = accounts.get(userId)
-      if (!accountEmail) continue
-      const state = readMemoryState(userId)
-      if (!state) continue
+      if (!accounts.has(userId) || !readMemoryState(userId)) continue
       const reminders = [...(itemsByUser.get(userId)?.values() ?? [])].filter(
         (row) => row.reminder === 'morning-of' || row.reminder === 'night-before',
       )
       if (reminders.length === 0) continue
+      ready.push(userId)
+    }
+    const picked = new Set(selectDueUserIds(ready, now))
+    const candidates: DueCandidate[] = []
+    for (const userId of picked) {
+      const settings = settingsByUser.get(userId)
+      const accountEmail = accounts.get(userId)
+      const state = readMemoryState(userId)
+      if (!settings || !accountEmail || !state) continue
+      const reminders = [...(itemsByUser.get(userId)?.values() ?? [])].filter(
+        (row) => row.reminder === 'morning-of' || row.reminder === 'night-before',
+      )
       candidates.push({
         userId,
         accountEmail,
@@ -216,6 +259,17 @@ const memoryStore: ReminderStore = {
       })
     }
     return candidates
+  },
+  async listClaimed(userIds) {
+    const wanted = new Set(userIds)
+    const keys: SendKey[] = []
+    for (const id of sentKeys.keys()) {
+      const [userId, itemKind, itemId, reminderKind, dueDate] = id.split('\n')
+      if (!userId || !wanted.has(userId)) continue
+      if (!isKind(itemKind) || !itemId || (reminderKind !== 'morning-of' && reminderKind !== 'night-before') || !dueDate) continue
+      keys.push({ userId, itemKind, itemId, reminderKind, dueDate })
+    }
+    return keys
   },
 }
 
@@ -247,6 +301,36 @@ function isKind(value: unknown): value is ReminderItemKind {
 
 function isSetting(value: unknown): value is ReminderSetting {
   return value === 'off' || value === 'morning-of' || value === 'night-before'
+}
+
+function asReminderRows(value: unknown, userId: string): ItemReminderRow[] {
+  let raw = value
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(raw)) return []
+  const items: ItemReminderRow[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as { item_kind?: unknown; item_id?: unknown; reminder?: unknown }
+    if (!isKind(row.item_kind) || typeof row.item_id !== 'string' || !isSetting(row.reminder)) continue
+    if (row.reminder === 'off') continue
+    items.push({ userId, itemKind: row.item_kind, itemId: row.item_id, reminder: row.reminder })
+  }
+  return items
+}
+
+function asSendKey(row: Record<string, unknown>): SendKey | null {
+  const userId = textOrNull(row.user_id)
+  const dueDate = textOrNull(row.due_date)
+  const itemId = textOrNull(row.item_id)
+  if (!userId || !dueDate || !itemId || !isKind(row.item_kind)) return null
+  if (row.reminder_kind !== 'morning-of' && row.reminder_kind !== 'night-before') return null
+  return { userId, itemKind: row.item_kind, itemId, reminderKind: row.reminder_kind, dueDate }
 }
 
 export function reminderStoreFromQuery(query: SqlQuery): ReminderStore {
@@ -332,42 +416,47 @@ export function reminderStoreFromQuery(query: SqlQuery): ReminderStore {
       const inserted = await query(TEST_SLOT_INSERT_SQL, [userId, stamp])
       return inserted.length > 0
     },
-    async listDueCandidates() {
-      const rows = await query(DUE_SQL, [])
-      const grouped = new Map<string, DueCandidate>()
+    async listDueCandidates(now) {
+      const rows = await query(DUE_SQL, [dueBatchSlot(now)])
+      const candidates: DueCandidate[] = []
       for (const row of rows) {
         const userId = textOrNull(row.user_id)
         const accountEmail = textOrNull(row.account_email)
         if (!userId || !accountEmail) continue
         const state = asAppState(row.state)
         if (!state) continue
-        if (!isKind(row.item_kind) || typeof row.item_id !== 'string' || !isSetting(row.reminder)) continue
-        if (row.reminder === 'off') continue
-        let candidate = grouped.get(userId)
-        if (!candidate) {
-          candidate = {
-            userId,
-            accountEmail,
-            settings: settingsFromRow({
-              email_enabled: true,
-              email: row.settings_email,
-              timezone: row.timezone,
-              morning_time: row.morning_time,
-              evening_time: row.evening_time,
-            }),
-            state,
-            reminders: [],
-          }
-          grouped.set(userId, candidate)
-        }
-        candidate.reminders.push({
+        const reminders = asReminderRows(row.reminders, userId)
+        if (reminders.length === 0) continue
+        candidates.push({
           userId,
-          itemKind: row.item_kind,
-          itemId: row.item_id,
-          reminder: row.reminder,
+          accountEmail,
+          settings: settingsFromRow({
+            email_enabled: true,
+            email: row.settings_email,
+            timezone: row.timezone,
+            morning_time: row.morning_time,
+            evening_time: row.evening_time,
+          }),
+          state,
+          reminders,
         })
       }
-      return [...grouped.values()]
+      return candidates
+    },
+    async listClaimed(userIds) {
+      if (userIds.length === 0) return []
+      const placeholders = userIds.map((_, index) => `$${index + 1}`).join(', ')
+      const rows = await query(
+        `SELECT user_id, item_kind, item_id, reminder_kind, due_date
+         FROM sent_reminders WHERE user_id IN (${placeholders})`,
+        userIds,
+      )
+      const keys: SendKey[] = []
+      for (const row of rows) {
+        const key = asSendKey(row)
+        if (key) keys.push(key)
+      }
+      return keys
     },
   }
 }

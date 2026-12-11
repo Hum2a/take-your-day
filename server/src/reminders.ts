@@ -41,6 +41,17 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 export const OWNER_FALLBACK_TIMEZONE = 'Europe/London'
+/** Emails started in one cron tick. Each one is a claim, a Resend call, and a status write. */
+export const REMINDER_SEND_BATCH = 12
+
+export function isCalendarDate(value: string): boolean {
+  if (!DATE_RE.test(value)) return false
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8, 10))
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
 
 export function isIanaTimeZone(timeZone: string): boolean {
   if (!timeZone || timeZone.length > 100 || timeZone.includes(' ')) return false
@@ -93,6 +104,7 @@ export function reminderWindow(input: {
   dueDate: string
   setting: 'morning-of' | 'night-before'
 }): ReminderWindow {
+  if (!isCalendarDate(input.dueDate)) return 'missed'
   const local = zonedCalendar(input.now, input.timeZone)
   if (input.setting === 'morning-of') {
     if (local.date < input.dueDate) return 'wait'
@@ -108,13 +120,13 @@ export function reminderWindow(input: {
 /** Earliest open due day for a task, or null when it cannot be reminded. */
 export function taskDueDate(task: Task, days: AppState['days'] | undefined, localToday: string): string | null {
   const slotDays = Object.entries(days ?? {})
-    .filter(([date, log]) => DATE_RE.test(date) && Object.values(log?.slots ?? {}).includes(task.id))
+    .filter(([date, log]) => isCalendarDate(date) && Object.values(log?.slots ?? {}).includes(task.id))
     .map(([date]) => date)
     .sort()
   if (slotDays.length > 0) {
     return slotDays.find((date) => date >= localToday) ?? null
   }
-  if (task.date && DATE_RE.test(task.date)) return task.date
+  if (task.date && isCalendarDate(task.date)) return task.date
   return null
 }
 
@@ -272,6 +284,7 @@ function oneLine(value: string, max: number): string {
 }
 
 export function formatDueDay(iso: string): string {
+  if (!isCalendarDate(iso)) return iso
   const [year, month, day] = iso.split('-').map(Number)
   if (!year || !month || !day) return iso
   return new Intl.DateTimeFormat('en-GB', {
@@ -331,7 +344,7 @@ export function renderReminderEmail(input: {
     '',
     `Open Take Your Day: ${appUrl}`,
     '',
-    `Turn this reminder off: ${offUrl}`,
+    `Open this page and confirm to turn this reminder off: ${offUrl}`,
     testLine,
   ]
     .filter((line, index, all) => line !== '' || all[index - 1] !== '')
@@ -340,7 +353,7 @@ export function renderReminderEmail(input: {
     `<p>${escapeHtml(lead)}</p>`,
     `<p>Day: ${escapeHtml(day)}<br>For: ${escapeHtml(purpose)}</p>`,
     `<p><a href="${escapeHtml(appUrl)}">Open Take Your Day</a></p>`,
-    `<p><a href="${escapeHtml(offUrl)}">Turn this reminder off</a></p>`,
+    `<p><a href="${escapeHtml(offUrl)}">Confirm turning this reminder off</a></p>`,
     testLine ? `<p>${escapeHtml(testLine)}</p>` : '',
   ].join('')
   return {
@@ -418,7 +431,7 @@ function planRow(
     }
   }
   const deadline = (candidate.state.deadlines ?? []).find((item) => item?.id === row.itemId)
-  if (!deadline || !DATE_RE.test(deadline.date) || !oneLine(deadline.title ?? '', 200)) return null
+  if (!deadline || !isCalendarDate(deadline.date) || !oneLine(deadline.title ?? '', 200)) return null
   const window = reminderWindow({
     now,
     timeZone: zone,
@@ -463,7 +476,7 @@ export async function deliverReminders(options: {
 }): Promise<void> {
   let candidates: DueCandidate[] = []
   try {
-    candidates = await options.store.listDueCandidates()
+    candidates = await options.store.listDueCandidates(options.now)
   } catch {
     console.error(JSON.stringify({ reminder: 'error', reason: 'list failed' }))
     return
@@ -476,7 +489,19 @@ export async function deliverReminders(options: {
       console.error(JSON.stringify({ reminder: 'error', userId: candidate.userId, reason: 'plan failed' }))
     }
   }
-  for (const item of work) {
+  let claimed: SendKey[] = []
+  try {
+    claimed = await options.store.listClaimed(candidates.map((candidate) => candidate.userId))
+  } catch {
+    console.error(JSON.stringify({ reminder: 'error', reason: 'claim list failed' }))
+    return
+  }
+  const already = new Set(claimed.map((key) => [key.userId, key.itemKind, key.itemId, key.reminderKind, key.dueDate].join('\n')))
+  const pending = work.filter((item) => !already.has([item.userId, item.kind, item.itemId, item.setting, item.dueDate].join('\n')))
+  if (pending.length > REMINDER_SEND_BATCH) {
+    console.log(JSON.stringify({ reminder: 'deferred', reason: 'batch', waiting: pending.length - REMINDER_SEND_BATCH }))
+  }
+  for (const item of pending.slice(0, REMINDER_SEND_BATCH)) {
     const key: SendKey = {
       userId: item.userId,
       itemKind: item.kind,
@@ -586,7 +611,7 @@ export function reminderList(state: AppState, rows: ItemReminderRow[], localToda
       kind: 'deadline',
       id: deadline.id,
       title: deadline.title,
-      dueDate: DATE_RE.test(deadline.date) ? deadline.date : null,
+      dueDate: isCalendarDate(deadline.date) ? deadline.date : null,
       reminder: chosen.get(`deadline:${deadline.id}`) ?? 'off',
       done: false,
     })
@@ -707,17 +732,17 @@ export async function handleTestReminder(
   let dueDate = localToday
   let purpose = ''
   if (kind === 'task') {
-    const task = state.tasks.find((item) => item.id === itemId)
+    const task = state.tasks.find((item) => item?.id === itemId)
     if (!task) return Response.json({ error: 'item not found' }, { status: 404 })
     title = task.title
     purpose = taskPurpose(task, state)
     dueDate = taskDueDate(task, state.days, localToday) ?? localToday
   } else {
-    const deadline = (state.deadlines ?? []).find((item) => item.id === itemId)
+    const deadline = (state.deadlines ?? []).find((item) => item?.id === itemId)
     if (!deadline) return Response.json({ error: 'item not found' }, { status: 404 })
     title = deadline.title
     purpose = deadlinePurpose(deadline)
-    dueDate = DATE_RE.test(deadline.date) ? deadline.date : localToday
+    dueDate = isCalendarDate(deadline.date) ? deadline.date : localToday
   }
   let allowed = false
   try {
@@ -750,34 +775,53 @@ export async function handleTestReminder(
   return Response.json({ ok: true })
 }
 
-function unsubscribePage(status: number, message: string, origin: string): Response {
-  const html = `<!doctype html><meta charset="utf-8"><title>Take Your Day</title><p>${escapeHtml(message)}</p><p><a href="${escapeHtml(origin)}/">Back to Take Your Day</a></p>`
+function unsubscribePage(status: number, html: string): Response {
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
 }
 
-export async function handleUnsubscribe(env: AuthBindings | undefined, token: string): Promise<Response> {
+function unsubscribeShell(origin: string, body: string): string {
+  return `<!doctype html><meta charset="utf-8"><title>Take Your Day</title>${body}<p><a href="${escapeHtml(origin)}/">Back to Take Your Day</a></p>`
+}
+
+async function reminderTitle(env: AuthBindings | undefined, userId: string, kind: ReminderItemKind, itemId: string): Promise<string> {
+  try {
+    const state = await readStoredAppState(env, userId)
+    if (!state) return ''
+    if (kind === 'task') return state.tasks.find((task) => task?.id === itemId)?.title ?? ''
+    return (state.deadlines ?? []).find((deadline) => deadline?.id === itemId)?.title ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** GET shows a confirmation page. It does not change the reminder. */
+export async function handleUnsubscribePreview(env: AuthBindings | undefined, token: string): Promise<Response> {
   const origin = appOrigin(env)
   const secret = trimmed(env?.BETTER_AUTH_SECRET)
-  if (!secret) return unsubscribePage(503, 'Reminders are not available right now.', origin)
+  if (!secret) return unsubscribePage(503, unsubscribeShell(origin, '<p>Reminders are not available right now.</p>'))
   const payload = await readUnsubscribe(secret, token)
-  if (!payload) return unsubscribePage(400, 'This link is not valid.', origin)
+  if (!payload) return unsubscribePage(400, unsubscribeShell(origin, '<p>This link is not valid.</p>'))
+  const title = oneLine(await reminderTitle(env, payload.u, payload.k, payload.i), 200)
+  const about = title ? `You asked to be reminded about “${title}”.` : 'You asked to be reminded about this item.'
+  const form = `<form method="post" action="${escapeHtml(origin)}/api/reminders/unsubscribe"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">Turn this reminder off</button></form>`
+  const body = `<p>${escapeHtml(about)}</p><p>This page does not change that reminder until you confirm.</p>${form}`
+  return unsubscribePage(200, unsubscribeShell(origin, body))
+}
+
+/** POST from the confirmation form is what sets the reminder to off. */
+export async function handleUnsubscribeConfirm(env: AuthBindings | undefined, token: string): Promise<Response> {
+  const origin = appOrigin(env)
+  const secret = trimmed(env?.BETTER_AUTH_SECRET)
+  if (!secret) return unsubscribePage(503, unsubscribeShell(origin, '<p>Reminders are not available right now.</p>'))
+  const payload = await readUnsubscribe(secret, token)
+  if (!payload) return unsubscribePage(400, unsubscribeShell(origin, '<p>This link is not valid.</p>'))
   try {
     await reminderStoreFor(env).setItemReminder(payload.u, payload.k, payload.i, 'off')
   } catch {
-    return unsubscribePage(503, 'Reminders are not available right now.', origin)
+    return unsubscribePage(503, unsubscribeShell(origin, '<p>Reminders are not available right now.</p>'))
   }
   console.log(JSON.stringify({ reminder: 'unsubscribed', userId: payload.u, itemKind: payload.k, itemId: payload.i }))
-  let title = ''
-  try {
-    const state = await readStoredAppState(env, payload.u)
-    if (state) {
-      if (payload.k === 'task') title = state.tasks.find((task) => task.id === payload.i)?.title ?? ''
-      else title = (state.deadlines ?? []).find((deadline) => deadline.id === payload.i)?.title ?? ''
-    }
-  } catch {
-    title = ''
-  }
-  const clean = title ? oneLine(title, 200) : ''
-  const message = clean ? `Reminder turned off for “${clean}”.` : 'Reminder turned off.'
-  return unsubscribePage(200, message, origin)
+  const title = oneLine(await reminderTitle(env, payload.u, payload.k, payload.i), 200)
+  const message = title ? `Reminder turned off for “${title}”.` : 'Reminder turned off.'
+  return unsubscribePage(200, unsubscribeShell(origin, `<p>${escapeHtml(message)}</p>`))
 }

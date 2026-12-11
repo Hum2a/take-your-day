@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS notification_settings (
   morning_time TEXT NOT NULL DEFAULT '08:00',
   evening_time TEXT NOT NULL DEFAULT '20:00',
   last_test_at TIMESTAMPTZ,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT notification_settings_morning_chk CHECK (morning_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  CONSTRAINT notification_settings_evening_chk CHECK (evening_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')
 );
 
 CREATE TABLE IF NOT EXISTS item_reminders (

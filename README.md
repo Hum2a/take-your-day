@@ -121,7 +121,7 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 | Drizzle schema (`server/src/db/schema.ts`) | `user_state` holds the whole AppState JSON for one Better Auth user. `"user".id` is `text` (not uuid). `tasks`, `confidants`, `day_logs`, plus v1 tables `deadlines`, `targets`, `target_steps`, `downtime`, plus later-tier tables `jobs`, `events`, `locations`, are in the schema for later; the API does not write those tables. Reminder tables `notification_settings`, `item_reminders`, and `sent_reminders` are written. SQL: `0001_init.sql`, `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`, `0005_reminders.sql`. |
 | Neon (`server/src/db.ts`) | `getDb(url)` uses the Neon HTTP driver. The API passes `c.env.DATABASE_URL` and does not read `process.env`. |
 | Health | Runs `select 1` when `DATABASE_URL` is set. `database: "neon"` only if that query succeeds. Otherwise `database: "local-memory-stub"`. A broken connection returns HTTP 503. |
-| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*"]`. SPA paths that are not files return `index.html`. A Cron Trigger `*/15 * * * *` on that same Worker runs reminder delivery. Live: https://take-your-day.humza.website. workers.dev: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted. |
+| Cloudflare | One Worker (`wrangler.worker.toml`, name `take-your-day-api`, `nodejs_compat`) serves `dist/` as static assets and `/api/*` through Hono. `run_worker_first = ["/api/*", "/__scheduled"]`. SPA paths that are not files return `index.html`. A Cron Trigger `*/15 * * * *` on that same Worker runs reminder delivery. Live: https://take-your-day.humza.website. workers.dev: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted. |
 | Frontend sync (`src/lib/store.ts`) | Production with `VITE_API_URL` unset uses same-origin `/api`. A set `VITE_API_URL` is an absolute origin. Health check as described above. |
 
 ## Sign-in
@@ -140,7 +140,7 @@ CORS allows `https://take-your-day.pages.dev` and its subdomains (harmless; Page
 
 ## Reminders
 
-Nothing is emailed until two switches are on. `emailEnabled` on `notification_settings` defaults to **false**. Each task and each deadline defaults to reminder `off`. Opting an item in does not send if the master switch is still off. Defaulting the master switch to true would send as soon as the first item was opted in, so the default stays false.
+The cron emails nothing until two switches are on. `emailEnabled` on `notification_settings` defaults to **false**. Each task and each deadline defaults to reminder `off`. Opting an item in does not send if the master switch is still off. Defaulting the master switch to true would send as soon as the first item was opted in, so the default stays false. `POST /api/reminders/test` is the exception: it emails the signed-in user's own address about one of their own items even when `emailEnabled` is off and that item's reminder is `off`.
 
 There is no reminder picker in the app yet. Turtwig owns that UI. The HTTP contract, with request and response examples, is in `AGENTS.md`.
 
@@ -148,7 +148,7 @@ The Worker cron is `*/15 * * * *` in `wrangler.worker.toml` (`[triggers]`). `sch
 
 `email` on the settings defaults to the account address when it is null. `timezone` is an IANA name the client should send on the first save (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Only the `OWNER_EMAIL` account falls back to `Europe/London` when timezone was never saved. Anyone else is skipped until they save one. Morning time defaults to `08:00` and evening time to `20:00`, local to that zone.
 
-A task's due day is the earliest slot day on or after the user's local today. `addTask` stamps `task.date` with the creation day, and Tomorrow's planner only fills a future slot, so the slot day wins. With no slot, `task.date` is the due day. A deadline uses `deadline.date`. `morning-of` sends at or after the morning time on that day, and not on a later day. `night-before` sends at or after the evening time on the previous local day, and not once the due day has started. One email per item. The `sent_reminders` primary key is claimed with `INSERT ... ON CONFLICT DO NOTHING` before Resend is called.
+A task's due day is the earliest slot day on or after the user's local today. `addTask` stamps `task.date` with the creation day, and Tomorrow's planner only fills a future slot, so the slot day wins. With no slot, `task.date` is the due day. A deadline uses `deadline.date`. `morning-of` sends at or after the morning time on that day, and not on a later day. `night-before` sends at or after the evening time on the previous local day, and not once the due day has started. One email per item per reminder kind per due day. The `sent_reminders` primary key is claimed with `INSERT ... ON CONFLICT DO NOTHING` before Resend is called. Each cron tick loads at most 8 users and starts at most 12 of those emails, which is what fits in the Workers Free cron limits.
 
 `0005_reminders.sql` creates the three reminder tables. It runs after `0004_auth.sql`. Actions → **Migrate** picks it up by filename. Do not run it from a cloud agent unless asked.
 

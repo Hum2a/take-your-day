@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyState, type AppState, type Task } from '../../src/lib/types.ts'
 import { listMemoryAuthUsers } from './auth.ts'
 import app, { resetMemoryState } from './app.ts'
-import { CLAIM_SQL, reminderStoreFor, reminderStoreFromQuery, TEST_SLOT_UPDATE_SQL, type SqlQuery } from './reminder-store.ts'
+import { CLAIM_SQL, DUE_USER_BATCH, dueBatchSlot, reminderStoreFor, reminderStoreFromQuery, selectDueUserIds, TEST_SLOT_UPDATE_SQL, type SqlQuery } from './reminder-store.ts'
 import {
   deliverReminders,
   effectiveTimezone,
+  isCalendarDate,
   OWNER_FALLBACK_TIMEZONE,
   readUnsubscribe,
+  REMINDER_SEND_BATCH,
   reminderWindow,
   runScheduledReminders,
   signUnsubscribe,
@@ -204,6 +206,24 @@ describe('due dates read from AppState', () => {
   it('ignores a deadline with no calendar date and a task with neither date nor slot', () => {
     expect(taskDueDate(task({ id: 't1', title: 'Loose' }), {}, '2026-01-15')).toBeNull()
   })
+
+  it('rejects a calendar date that does not exist', () => {
+    expect(isCalendarDate('2026-02-31')).toBe(false)
+    expect(isCalendarDate('2026-02-29')).toBe(false)
+    expect(isCalendarDate('2024-02-29')).toBe(true)
+    expect(taskDueDate(task({ id: 't1', title: 'Read', date: '2026-02-31' }), {}, '2026-01-15')).toBeNull()
+    const item = task({ id: 't1', title: 'Read', date: '2026-02-28' })
+    const days = { '2026-02-31': { date: '2026-02-31', slots: { morning: 't1' }, completed: [] } }
+    expect(taskDueDate(item, days, '2026-01-15')).toBe('2026-02-28')
+    expect(reminderWindow({
+      now: new Date('2026-03-03T12:00:00.000Z'),
+      timeZone: 'UTC',
+      morningTime: '08:00',
+      eveningTime: '20:00',
+      dueDate: '2026-02-31',
+      setting: 'morning-of',
+    })).toBe('missed')
+  })
 })
 
 describe('unsubscribe token', () => {
@@ -231,7 +251,7 @@ describe('delivery', () => {
   it('does not send when the master switch is off or the item is off', async () => {
     const cookie = await signIn('a@example.com')
     await saveState(cookie, stateFor([task({ id: 't1', title: 'Read', date: '2026-01-15' })]))
-    await putReminder(cookie, 'task', 't1', 'morning-of')
+    expect((await putReminder(cookie, 'task', 't1', 'morning-of')).status).toBe(200)
     const sent: string[] = []
     await deliverReminders({
       now,
@@ -246,7 +266,7 @@ describe('delivery', () => {
     expect(sent).toEqual([])
 
     await enable(cookie, 'Europe/London')
-    await putReminder(cookie, 'task', 't1', 'off')
+    expect((await putReminder(cookie, 'task', 't1', 'off')).status).toBe(200)
     await deliverReminders({
       now,
       store: reminderStoreFor({}),
@@ -384,21 +404,10 @@ describe('delivery', () => {
             evening_time: '20:00',
             account_email: 'a@example.com',
             state,
-            item_kind: 'task',
-            item_id: 'a-boom',
-            reminder: 'morning-of',
-          },
-          {
-            user_id: 'user-a',
-            settings_email: null,
-            timezone: 'Europe/London',
-            morning_time: '08:00',
-            evening_time: '20:00',
-            account_email: 'a@example.com',
-            state,
-            item_kind: 'task',
-            item_id: 'b-ok',
-            reminder: 'morning-of',
+            reminders: [
+              { item_kind: 'task', item_id: 'a-boom', reminder: 'morning-of' },
+              { item_kind: 'task', item_id: 'b-ok', reminder: 'morning-of' },
+            ],
           },
           {
             user_id: 'user-b',
@@ -408,9 +417,7 @@ describe('delivery', () => {
             evening_time: '20:00',
             account_email: 'b@example.com',
             state: stateFor([task({ id: 'only-b', title: 'B only', date: '2026-01-15' })]),
-            item_kind: 'task',
-            item_id: 'only-b',
-            reminder: 'morning-of',
+            reminders: [{ item_kind: 'task', item_id: 'only-b', reminder: 'morning-of' }],
           },
         ]
       }
@@ -466,6 +473,40 @@ describe('delivery', () => {
     await runScheduledReminders(AUTH_ENV, now)
     expect(sent).toEqual(['https://api.resend.com/emails'])
   })
+
+  it('sends one batch per run and the rest on the next run', async () => {
+    const cookie = await signIn('a@example.com')
+    const tasks = Array.from({ length: REMINDER_SEND_BATCH + 3 }, (_, index) => (
+      task({ id: `t${index}`, title: `Read ${index}`, date: '2026-01-15' })
+    ))
+    await saveState(cookie, stateFor(tasks))
+    await enable(cookie, 'Europe/London')
+    for (const item of tasks) {
+      expect((await putReminder(cookie, 'task', item.id, 'morning-of')).status).toBe(200)
+    }
+    const sent: string[] = []
+    const input = {
+      now,
+      store: reminderStoreFor({}),
+      ownerEmail: AUTH_ENV.OWNER_EMAIL,
+      appOrigin: ORIGIN,
+      secret: SECRET,
+    }
+    await deliverReminders({
+      ...input,
+      send: async (email) => {
+        sent.push(email.to)
+      },
+    })
+    expect(sent).toHaveLength(REMINDER_SEND_BATCH)
+    await deliverReminders({
+      ...input,
+      send: async (email) => {
+        sent.push(email.to)
+      },
+    })
+    expect(sent).toHaveLength(tasks.length)
+  })
 })
 
 describe('reminder API', () => {
@@ -520,7 +561,20 @@ describe('reminder API', () => {
     expect(bodyB.items[0]?.reminder).toBe('off')
 
     const token = await signUnsubscribe(SECRET, { u: userId('a@example.com'), k: 'task', i: 'shared' })
-    const off = await app.request(`/api/reminders/unsubscribe?token=${encodeURIComponent(token)}`, {}, AUTH_ENV)
+    const preview = await app.request(`/api/reminders/unsubscribe?token=${encodeURIComponent(token)}`, {}, AUTH_ENV)
+    expect(preview.status).toBe(200)
+    const previewPage = await preview.text()
+    expect(previewPage).toContain('Turn this reminder off')
+    expect(previewPage).toContain('does not change that reminder until you confirm')
+    expect(previewPage).not.toContain('Reminder turned off')
+    const stillOn = await (await app.request('/api/reminders', { headers: { cookie: cookieA } }, AUTH_ENV)).json() as { items: { id: string; reminder: string }[] }
+    expect(stillOn.items.find((item) => item.id === 'shared')?.reminder).toBe('morning-of')
+
+    const off = await app.request('/api/reminders/unsubscribe', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
+    }, AUTH_ENV)
     expect(off.status).toBe(200)
     const page = await off.text()
     expect(page).toContain('Reminder turned off')
@@ -621,5 +675,76 @@ describe('reminder API', () => {
     await expect(good.json()).resolves.toMatchObject({ timezone: 'America/New_York', effectiveTimezone: 'America/New_York' })
     const reminder = await putReminder(cookie, 'task', 'missing', 'morning-of')
     expect(reminder.status).toBe(404)
+  })
+
+  it('sends a test when an earlier task entry is null', async () => {
+    const cookie = await signIn('a@example.com')
+    const state = stateFor([task({ id: 't1', title: 'Read', date: '2026-02-02' })])
+    state.tasks.unshift(null as unknown as Task)
+    await saveState(cookie, state)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (target.startsWith('https://api.resend.com/')) {
+        return new Response(JSON.stringify({ id: 'email_test' }), { status: 200 })
+      }
+      throw new Error(`unexpected ${target}`)
+    })
+    const res = await app.request(
+      '/api/reminders/test',
+      {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'task', id: 't1' }),
+      },
+      AUTH_ENV,
+    )
+    expect(res.status).toBe(200)
+  })
+})
+
+describe('cron batch', () => {
+  it('rotates which users a tick loads once the cap is passed', () => {
+    const ids = Array.from({ length: DUE_USER_BATCH + 1 }, (_, index) => `user-${index}`)
+    const now = new Date('2026-01-15T08:00:00.000Z')
+    const first = selectDueUserIds(ids, now)
+    expect(first).toHaveLength(DUE_USER_BATCH)
+    const leftOut = ids.find((id) => !first.includes(id))
+    expect(leftOut).toBeTruthy()
+    const found = Array.from({ length: 64 }, (_, step) => step + 1).some((step) => (
+      selectDueUserIds(ids, new Date(now.getTime() + step * 15 * 60 * 1000)).includes(leftOut ?? '')
+    ))
+    expect(found).toBe(true)
+  })
+
+  it('loads each user state once', async () => {
+    const seen: { text: string; params: unknown[] }[] = []
+    const store = reminderStoreFromQuery(async (text, params) => {
+      seen.push({ text, params })
+      return [{
+        user_id: 'u1',
+        settings_email: null,
+        timezone: 'Europe/London',
+        morning_time: '08:00',
+        evening_time: '99:99',
+        account_email: 'a@example.com',
+        state: stateFor([
+          task({ id: 't1', title: 'Read', date: '2026-01-15' }),
+          task({ id: 't2', title: 'Write', date: '2026-01-16' }),
+        ]),
+        reminders: [
+          { item_kind: 'task', item_id: 't1', reminder: 'morning-of' },
+          { item_kind: 'task', item_id: 't2', reminder: 'night-before' },
+        ],
+      }]
+    })
+    const now = new Date('2026-01-15T08:00:00.000Z')
+    const rows = await store.listDueCandidates(now)
+    expect(seen[0]?.text).toContain('json_agg')
+    expect(seen[0]?.text).toContain('GROUP BY')
+    expect(seen[0]?.text).toContain(`LIMIT ${DUE_USER_BATCH}`)
+    expect(seen[0]?.params).toEqual([dueBatchSlot(now)])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.reminders).toHaveLength(2)
+    expect(rows[0]?.settings.eveningTime).toBe('20:00')
   })
 })

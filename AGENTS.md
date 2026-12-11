@@ -119,7 +119,7 @@ Timezone is the saved IANA name. The client should send `Intl.DateTimeFormat().r
 }
 ```
 
-`email: null` means send to `accountEmail`. `timezone: null` means the user has not saved one. `effectiveTimezone` is the zone the cron will use (`Europe/London` for the owner when `timezone` is null, otherwise null).
+`email: null` means send to `accountEmail`. `timezone: null` means the user has not saved one. `effectiveTimezone` is the zone the cron will use: the saved `timezone` when it is set, otherwise `Europe/London` for the owner, otherwise null.
 
 ### `PUT /api/notification-settings`
 
@@ -192,17 +192,21 @@ Sends one reminder email to the signed-in user's own notification address (the s
 
 `200` `{ "ok": true }`. `404` `{ "error": "item not found" }`. `429` `{ "error": "try again in a minute" }`. `503` `{ "error": "email is not configured" }` when `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing — the handler returns before any send. `502` `{ "error": "email failed" }`.
 
-The message says `You asked to be reminded about …`, names the day, and says what it is for (stat labels, `Confidant` plus the person's name, `Calling Card` plus the target title, or `Deadline` plus the deadline note). It links to the app origin (`BETTER_AUTH_URL`) and includes a one-click unsubscribe link. A test send's subject starts with `Test reminder:`.
+The message says `You asked to be reminded about …`, names the day, and says what it is for (stat labels, `Confidant` plus the person's name, `Calling Card` plus the target title, or `Deadline` plus the deadline note). It links to the app origin (`BETTER_AUTH_URL`) and links to a confirmation page that can turn that one reminder off. A test send's subject starts with `Test reminder:`. This route does not require `emailEnabled` or an opted-in item. The cron does.
 
 ### `GET /api/reminders/unsubscribe?token=`
 
-No session. HTML, not JSON. `200` sets that one item's reminder to `off` and says so. `400` for a bad token. `503` when `BETTER_AUTH_SECRET` is missing or the database write fails.
+No session. HTML, not JSON. `200` shows a confirmation page and does not change the reminder. Mail scanners that only follow the link leave the item as it was. `400` for a bad token. `503` when `BETTER_AUTH_SECRET` is missing.
+
+### `POST /api/reminders/unsubscribe`
+
+No session. The confirmation page posts `application/x-www-form-urlencoded` with `token`. `200` sets that one item's reminder to `off` and says so. `400` for a bad token. `503` when `BETTER_AUTH_SECRET` is missing or the database write fails.
 
 The token is `base64url(JSON { "u", "k", "i" })` + `.` + `base64url(HMAC-SHA256(BETTER_AUTH_SECRET, that string))`. `u` is the user id, `k` is `task` or `deadline`, `i` is the item id. It cannot turn a reminder on, and it cannot change a second item. Do not log the token.
 
 ### Cron
 
-`wrangler.worker.toml` has `crons = ["*/15 * * * *"]` on `take-your-day-api`. The `scheduled` handler calls `runScheduledReminders`. If `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing it logs `{ "reminder": "skipped", "reason": "email not configured" }` and does not call Resend. Otherwise it loads users with `email_enabled` and a non-off item reminder, and for each due item:
+`wrangler.worker.toml` has `crons = ["*/15 * * * *"]` on `take-your-day-api`. The `scheduled` handler calls `runScheduledReminders`. If `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing it logs `{ "reminder": "skipped", "reason": "email not configured" }` and does not call Resend. Otherwise it loads users with `email_enabled` and a non-off item reminder. Workers Free allows 10 ms of CPU and 50 subrequests on a cron. Each tick loads at most 8 of those users, reads each user's `user_state.state` once (reminders are aggregated in the same row), and starts at most 12 sends. Anyone left waits for a later quarter-hour. The 15-minute slot changes who is first, so the same users are not always the ones loaded. For each due item in that batch:
 
 1. `INSERT` into `sent_reminders` with status `claimed` and `ON CONFLICT (user_id, item_kind, item_id, reminder_kind, due_date) DO NOTHING RETURNING user_id`.
 2. Send only when the insert returned a row.
