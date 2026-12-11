@@ -1,0 +1,14 @@
+# Workers Static Assets response headers (copied into dist/ by Vite).
+# The HTML shell, the service worker and the manifest must always revalidate,
+# so a new deploy is never hidden behind a stale copy.
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+# Hashed build output never changes under the same name.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

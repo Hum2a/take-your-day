@@ -114,7 +114,7 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 
 - Layout is a phone column: **max-width 430px, centred** on desktop, full-bleed on a phone. Big (44px+) touch targets, safe-area insets for notches.
 - `public/manifest.webmanifest` — name "Take Your Day", `display: standalone`, `orientation: portrait`, black theme colour, Phantom Thieves logo icons (`public/icons/icon-192.png`, `icon-512.png`, maskable variants, `apple-touch-icon.png`) plus `favicon.ico` / `favicon.svg` and `og-image.png` for link previews.
-- `public/sw.js` — service worker caching the app shell for offline use. It is registered only in production builds. Requests whose path starts with `/api/` are not intercepted and are not written into the cache, including cross-origin calls to the Worker.
+- `public/sw.js` — service worker for the offline app shell (network-first for pages, cache-first for hashed `/assets/*`, never caches an HTML reply for a script; cache name `take-your-day-v2`). It is registered only in production builds. Requests whose path starts with `/api/` are not intercepted and are not written into the cache, including cross-origin calls to the Worker.
 - **Install on Android:** open the deployed site in Chrome → ⋮ menu → "Add to Home screen" / "Install app". It opens full-screen, portrait, like a native app.
 - **Not verified on a real phone here** — the portrait CSS and manifest were checked by inspection and by serving the production build, not by installing on a device. Install it and check the layout before trusting it.
 

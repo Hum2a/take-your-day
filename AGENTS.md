@@ -21,6 +21,7 @@ Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agree
 - Migrations are tracked in `schema_migrations`. See **Migrations** below. The normalized SQL is not required for `/api/health`.
 - The frontend sync logic in `src/lib/store.ts` uses `GET /api/health` and sends `credentials: 'include'`. A production build with `VITE_API_URL` unset or empty calls same-origin `/api`. A non-empty `VITE_API_URL` is an absolute origin. Vite dev with the variable unset stays local-only. Signed in and pushing shows "Synced". Health failed shows "Local mode — not synced". Signed out shows "Local only, not saved to an account" and does not PUT.
 - `public/sw.js` does not cache `/api/*`. Keep it that way. The manifest stays installable (`display: standalone`).
+- Caching rules (white-screen fix, Dec 2026). `public/_headers` sets `no-cache` on `/`, `/index.html`, `/sw.js` and `/manifest.webmanifest`, and `public, max-age=31536000, immutable` on `/assets/*`. `/assets/*` goes through the Worker (`run_worker_first`) so a missing hashed file is a real 404, never index.html with 200. The service worker (`CACHE` = `take-your-day-v2`) fetches navigations network-first, serves `/assets/*` cache-first, and never stores an HTML answer for a script or style. Bump `CACHE` whenever those rules change; activate deletes every other cache. Workers Logs is on (`[observability]`).
 
 ## Secrets and variables
 
