@@ -83,6 +83,8 @@ import {
   checkApi,
   exportJSON,
   fetchAuthConfig,
+  fetchNotificationSettings,
+  fetchReminders,
   fetchSession,
   hasUserData,
   isOnboarded,
@@ -93,14 +95,27 @@ import {
   pushToApi,
   requestMagicLink,
   sameState,
+  sendTestReminder,
+  setItemReminder,
   saveLocal,
   signOutAccount,
   startGoogleSignIn,
+  updateNotificationSettings,
   validateImport,
   type AuthUser,
   type SyncStatus,
 } from './lib/store'
 import { loadSoundEnabled, playSound, saveSoundEnabled, sound } from './lib/sound'
+import {
+  REMINDER_OPTIONS,
+  reminderKey,
+  reminderSavedLabel,
+  reminderStatusLabel,
+  type NotificationSettings,
+  type ReminderChoice,
+  type ReminderKind,
+  type ReminderLoadState,
+} from './lib/reminders'
 import { APP_VERSION, CURRENT_THEME, PLANNED_THEMES } from './lib/themes'
 import {
   addDaysISO,
@@ -174,6 +189,16 @@ import {
 } from './components/effects'
 
 type Tab = 'today' | 'mementos' | 'stats' | 'confidants' | 'calendar' | 'velvet' | 'hideout'
+
+/** Everything a reminder picker needs, threaded from App to the cards. */
+interface ReminderUi {
+  loadState: ReminderLoadState
+  settings: NotificationSettings | null
+  choices: Record<string, ReminderChoice>
+  dueDates: Record<string, string | null>
+  busyKey: string | null
+  onChange: (kind: ReminderKind, id: string, choice: ReminderChoice) => void
+}
 
 const TAB_WORDS: Record<Tab, string> = {
   today: 'TODAY',
@@ -361,6 +386,14 @@ export default function App() {
   const [signInEmail, setSignInEmail] = useState('')
   const [signInNote, setSignInNote] = useState('')
   const [signInBusy, setSignInBusy] = useState(false)
+  // Email reminders: choices/settings live server-side (item_reminders),
+  // never in the AppState blob. Loaded once a session exists.
+  const [reminderLoad, setReminderLoad] = useState<ReminderLoadState>('idle')
+  const [reminderSettings, setReminderSettings] = useState<NotificationSettings | null>(null)
+  const [reminderChoices, setReminderChoices] = useState<Record<string, ReminderChoice>>({})
+  const [reminderDueDates, setReminderDueDates] = useState<Record<string, string | null>>({})
+  const [reminderBusyKey, setReminderBusyKey] = useState<string | null>(null)
+  const [reminderSettingsBusy, setReminderSettingsBusy] = useState(false)
   const pendingRemote = useRef<AppState | null>(null)
   // The badge must reflect the last push, not just the health check:
   // null = no push attempted yet, true = last push worked, false = it
@@ -1107,7 +1140,198 @@ export default function App() {
     setLastPushOk(null)
     setSync('local')
     setSignInNote('')
+    setReminderLoad('signed-out')
+    setReminderSettings(null)
+    setReminderChoices({})
+    setReminderDueDates({})
     await signOutAccount()
+  }
+
+  // --- Email reminders -------------------------------------------------
+  // Choices and settings are server-side only (see AGENTS.md). Every
+  // failure is surfaced; a choice is only shown once the API confirms it.
+  async function loadReminders() {
+    setReminderLoad('loading')
+    const [settingsRes, itemsRes] = await Promise.all([fetchNotificationSettings(), fetchReminders()])
+    if (settingsRes.kind === 'unauthorized' || itemsRes.kind === 'unauthorized') {
+      setReminderLoad('signed-out')
+      setReminderSettings(null)
+      return
+    }
+    if (settingsRes.kind !== 'ok' || itemsRes.kind !== 'ok') {
+      setReminderLoad('error')
+      return
+    }
+    setReminderSettings(settingsRes.value)
+    setReminderChoices(itemsRes.value.choices)
+    setReminderDueDates(itemsRes.value.dueDates)
+    setReminderLoad('ready')
+  }
+
+  const sessionId = session?.id ?? null
+  useEffect(() => {
+    if (!sessionId) {
+      // Session is external state (cookie); clearing reminder state when
+      // it goes away is synchronising with that system.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setReminderLoad('signed-out')
+      setReminderSettings(null)
+      setReminderChoices({})
+      setReminderDueDates({})
+      return
+    }
+    void loadReminders()
+    // loadReminders only reads the session cookie, not component state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId])
+
+  /** The reminder routes validate the item against the server-side
+   *  state, so push first — a just-added task must exist there. */
+  async function pushStateForReminders(): Promise<boolean> {
+    if (!pushEnabledRef.current) return false
+    const ok = await pushToApi(stateRef.current)
+    setLastPushOk(ok)
+    return ok
+  }
+
+  async function changeReminder(kind: ReminderKind, id: string, choice: ReminderChoice) {
+    const key = reminderKey(kind, id)
+    if (!session) {
+      pushToast('Reminders need an account — sign in first')
+      return
+    }
+    if (accountPrompt) {
+      pushToast('Finish account sync first, then set reminders')
+      return
+    }
+    setReminderBusyKey(key)
+    const pushed = await pushStateForReminders()
+    if (!pushed) {
+      setReminderBusyKey(null)
+      pushToast('Could not sync this item yet — reminder not saved')
+      return
+    }
+    const res = await setItemReminder(kind, id, choice)
+    setReminderBusyKey(null)
+    if (res.kind === 'ok') {
+      setReminderChoices((c) => ({ ...c, [key]: res.value }))
+      pushToast(reminderSavedLabel(res.value))
+      // Due day may have moved with the push; refresh the truth quietly.
+      const items = await fetchReminders()
+      if (items.kind === 'ok') {
+        setReminderChoices(items.value.choices)
+        setReminderDueDates(items.value.dueDates)
+      }
+      return
+    }
+    if (res.kind === 'unauthorized') {
+      setReminderLoad('signed-out')
+      pushToast('Signed out — reminder not saved')
+      return
+    }
+    pushToast(
+      res.status === 404
+        ? 'That item is not in your account yet — reminder not saved'
+        : 'Could not save that reminder — try again',
+    )
+  }
+
+  async function saveReminderSettings(
+    patch: Parameters<typeof updateNotificationSettings>[0],
+    successMessage: string,
+  ): Promise<boolean> {
+    if (!session) {
+      pushToast('Reminders need an account — sign in first')
+      return false
+    }
+    setReminderSettingsBusy(true)
+    const res = await updateNotificationSettings(patch)
+    setReminderSettingsBusy(false)
+    if (res.kind === 'ok') {
+      setReminderSettings(res.value)
+      setReminderLoad('ready')
+      pushToast(successMessage)
+      return true
+    }
+    if (res.kind === 'unauthorized') {
+      setReminderLoad('signed-out')
+      pushToast('Signed out — reminder settings not saved')
+      return false
+    }
+    pushToast(
+      res.status === 400
+        ? 'Check the email, timezone and times — settings not saved'
+        : 'Could not save reminder settings — try again',
+    )
+    return false
+  }
+
+  function toggleEmailReminders(on: boolean) {
+    // Contract: the client sends its detected timezone on first save, or
+    // the cron skips everyone but the owner.
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone
+    void saveReminderSettings(
+      { emailEnabled: on, ...(reminderSettings?.timezone ? {} : { timezone: detected }) },
+      on ? 'Email reminders on' : 'Email reminders off',
+    )
+  }
+
+  async function sendTest() {
+    if (!session) {
+      pushToast('Reminders need an account — sign in first')
+      return
+    }
+    const task = stateRef.current.tasks.find((t) => !t.done)
+    const deadline = stateRef.current.deadlines[0]
+    const item = task
+      ? { kind: 'task' as const, id: task.id, title: task.title }
+      : deadline
+        ? { kind: 'deadline' as const, id: deadline.id, title: deadline.title }
+        : null
+    if (!item) {
+      pushToast('Add a task or deadline first — the test uses a real item')
+      return
+    }
+    if (accountPrompt) {
+      pushToast('Finish account sync first, then send a test')
+      return
+    }
+    setReminderSettingsBusy(true)
+    const pushed = await pushStateForReminders()
+    if (!pushed) {
+      setReminderSettingsBusy(false)
+      pushToast('Could not sync yet — test not sent')
+      return
+    }
+    const res = await sendTestReminder(item.kind, item.id)
+    setReminderSettingsBusy(false)
+    if (res.kind === 'ok') {
+      pushToast(`Test reminder sent to ${reminderSettings?.accountEmail ?? session.email}`)
+      return
+    }
+    if (res.kind === 'unauthorized') {
+      setReminderLoad('signed-out')
+      pushToast('Signed out — test not sent')
+      return
+    }
+    pushToast(
+      res.status === 429
+        ? 'Wait a minute before another test'
+        : res.status === 404
+          ? 'That item is not in your account yet — test not sent'
+          : res.status === 503
+            ? 'Email is not configured on the server — test not sent'
+            : 'Test reminder failed — try again',
+    )
+  }
+
+  const reminderUi: ReminderUi = {
+    loadState: reminderLoad,
+    settings: reminderSettings,
+    choices: reminderChoices,
+    dueDates: reminderDueDates,
+    busyKey: reminderBusyKey,
+    onChange: (kind, id, choice) => void changeReminder(kind, id, choice),
   }
 
   // --- Deletes: two taps (delete button, then confirm), never silent.
@@ -1485,6 +1709,7 @@ export default function App() {
             onGoToDeadline={goToDeadline}
             taskFormPreset={taskFormPreset}
             taskFormKey={taskFormKey}
+            reminders={reminderUi}
           />
         )}
         {displayTab === 'mementos' && (
@@ -1505,6 +1730,7 @@ export default function App() {
             onAddTemplate={addTemplate}
             taskFormPreset={taskFormPreset}
             taskFormKey={taskFormKey}
+            reminders={reminderUi}
           />
         )}
         {displayTab === 'stats' && (
@@ -1537,6 +1763,7 @@ export default function App() {
             onDeleteEvent={(e) => deleteEvent(e.id, e.title)}
             onSetJobException={setJobException}
             onGoToStats={() => requestTab('stats')}
+            reminders={reminderUi}
           />
         )}
         {displayTab === 'velvet' && (
@@ -1584,6 +1811,15 @@ export default function App() {
           soundOn={soundOn}
           onToggleSound={toggleSound}
           session={session}
+          reminders={reminderUi}
+          reminderBusy={reminderSettingsBusy}
+          onToggleEmailReminders={toggleEmailReminders}
+          onSaveReminderSettings={(patch) => saveReminderSettings(patch, 'Reminder settings saved')}
+          onSendTestReminder={() => void sendTest()}
+          onRetryReminders={() => void loadReminders()}
+          testItemTitle={
+            state.tasks.find((t) => !t.done)?.title ?? state.deadlines[0]?.title ?? null
+          }
           onSignOut={() => void signOut()}
           onExport={doExport}
           onImport={handleImport}
@@ -1966,6 +2202,200 @@ function CurrencyPresetEditor(props: {
   )
 }
 
+/** Per-item email reminder picker, on task and deadline cards (the item
+ *  already exists, so the API can validate it). The status line is the
+ *  honest part: it never calls a reminder active when it cannot send. */
+function ReminderPicker(props: {
+  kind: ReminderKind
+  id: string
+  title: string
+  done?: boolean
+  reminders: ReminderUi
+}) {
+  const { kind, id, title, done, reminders } = props
+  const key = reminderKey(kind, id)
+  const choice = reminders.choices[key] ?? 'off'
+  const busy = reminders.busyKey === key
+  const status = reminderStatusLabel({
+    choice,
+    loadState: reminders.loadState,
+    settings: reminders.settings,
+    dueDate: reminders.dueDates[key],
+    done,
+    today: todayISO(),
+  })
+  return (
+    <div className="reminder-picker">
+      <ChipPicker
+        label={`✉ Email reminder — ${title}`}
+        value={choice}
+        options={REMINDER_OPTIONS}
+        disabled={busy || reminders.loadState !== 'ready'}
+        onChange={(value) => reminders.onChange(kind, id, value)}
+        hint={
+          <p className="hint reminder-status" aria-live="polite">
+            {busy ? 'Saving…' : status}
+          </p>
+        }
+      />
+    </div>
+  )
+}
+
+const COMMON_TIMEZONES = [
+  'Europe/London',
+  'Europe/Dublin',
+  'Europe/Paris',
+  'Europe/Berlin',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+  'Pacific/Auckland',
+  'UTC',
+]
+
+/** Settings → Reminders: the master switch (off by default — turning it
+ *  on is the consent), address, timezone, send times, and a test send.
+ *  Fields are exactly what GET/PUT /api/notification-settings supports. */
+function RemindersSettings(props: {
+  session: AuthUser | null
+  reminders: ReminderUi
+  busy: boolean
+  onToggleEmailReminders: (on: boolean) => void
+  onSave: (patch: {
+    email: string | null
+    timezone: string | null
+    morningTime: string
+    eveningTime: string
+  }) => Promise<boolean>
+  onSendTest: () => void
+  onRetry: () => void
+  testItemTitle: string | null
+}) {
+  const { session, reminders, busy, onToggleEmailReminders, onSave, onSendTest, onRetry, testItemTitle } = props
+  const settings = reminders.settings
+  const detected = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const [email, setEmail] = useState(settings?.email ?? '')
+  const [timezone, setTimezone] = useState(settings?.timezone ?? settings?.effectiveTimezone ?? detected)
+  const [morningTime, setMorningTime] = useState(settings?.morningTime ?? '08:00')
+  const [eveningTime, setEveningTime] = useState(settings?.eveningTime ?? '20:00')
+
+  if (!session || reminders.loadState === 'signed-out') {
+    return (
+      <>
+        <h3>Reminders</h3>
+        <p className="hint">
+          Email reminders need an account — sign in at the top of the app, then turn them on here.
+          Nothing is emailed until you do.
+        </p>
+      </>
+    )
+  }
+  if (reminders.loadState === 'loading' || reminders.loadState === 'idle') {
+    return (
+      <>
+        <h3>Reminders</h3>
+        <p className="hint">Checking your reminder settings…</p>
+      </>
+    )
+  }
+  if (reminders.loadState === 'error' || !settings) {
+    return (
+      <>
+        <h3>Reminders</h3>
+        <p className="hint">Could not reach the reminder service — your settings were not loaded.</p>
+        <button className="btn-ghost btn-block" onClick={onRetry}>
+          Try again
+        </button>
+      </>
+    )
+  }
+  return (
+    <>
+      <h3>Reminders</h3>
+      <p className="hint">
+        One email per item, only for tasks and deadlines you switch on, from Take Your Day
+        &lt;reminders@humza.website&gt;. The master switch starts off — turning it on is your
+        consent to be emailed.
+      </p>
+      <TogglePicker
+        label="✉ Email reminders"
+        sub={
+          settings.emailEnabled
+            ? `On — sending to ${settings.email ?? settings.accountEmail}`
+            : 'Off — no reminder emails will send'
+        }
+        checked={settings.emailEnabled}
+        disabled={busy}
+        onChange={onToggleEmailReminders}
+      />
+      <label>
+        Send to (blank = your account email, {settings.accountEmail})
+        <input
+          type="email"
+          value={email}
+          placeholder={settings.accountEmail}
+          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="email"
+        />
+      </label>
+      <label>
+        Timezone
+        <input
+          value={timezone}
+          onChange={(e) => setTimezone(e.target.value)}
+          list="reminder-timezones"
+          placeholder={detected}
+          autoComplete="off"
+        />
+        <datalist id="reminder-timezones">
+          {[...new Set([detected, ...COMMON_TIMEZONES])].map((zone) => (
+            <option key={zone} value={zone} />
+          ))}
+        </datalist>
+      </label>
+      {!settings.effectiveTimezone && (
+        <p className="hint">No timezone saved yet — reminders cannot send until one is saved.</p>
+      )}
+      <div className="form-row">
+        <label>
+          Morning of, at
+          <input type="time" value={morningTime} onChange={(e) => setMorningTime(e.target.value)} />
+        </label>
+        <label>
+          Night before, at
+          <input type="time" value={eveningTime} onChange={(e) => setEveningTime(e.target.value)} />
+        </label>
+      </div>
+      <button
+        className="btn-primary btn-block"
+        disabled={busy}
+        onClick={() =>
+          void onSave({
+            email: email.trim() ? email.trim() : null,
+            timezone: timezone.trim() ? timezone.trim() : null,
+            morningTime,
+            eveningTime,
+          })
+        }
+      >
+        Save reminder settings
+      </button>
+      <p className="hint">
+        {testItemTitle
+          ? `The test uses “${testItemTitle}” and goes to your account email (${settings.accountEmail}), even if the master switch is off.`
+          : 'Add a task or deadline first — the test reminder uses a real item.'}
+      </p>
+      <button className="btn-ghost btn-block" disabled={busy || !testItemTitle} onClick={onSendTest}>
+        Send me a test reminder
+      </button>
+    </>
+  )
+}
+
 /** Settings lives in one place now: sound, theme, version, your data,
  *  account, and the tour. It is a full section (overlay), not an eighth
  *  tab — the tab bar stays at seven, per the mobile-PWA rules. */
@@ -1979,13 +2409,25 @@ function SettingsSection(props: {
   soundOn: boolean
   onToggleSound: () => void
   session: AuthUser | null
+  reminders: ReminderUi
+  reminderBusy: boolean
+  onToggleEmailReminders: (on: boolean) => void
+  onSaveReminderSettings: (patch: {
+    email: string | null
+    timezone: string | null
+    morningTime: string
+    eveningTime: string
+  }) => Promise<boolean>
+  onSendTestReminder: () => void
+  onRetryReminders: () => void
+  testItemTitle: string | null
   onSignOut: () => void
   onExport: () => void
   onImport: (file: File) => void
   onReplayOnboarding: () => void
   onClose: () => void
 }) {
-  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, session, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
+  const { presets, onPresets, lifeStage, workdays, onLifeStage, onToggleWorkday, soundOn, onToggleSound, session, reminders, reminderBusy, onToggleEmailReminders, onSaveReminderSettings, onSendTestReminder, onRetryReminders, testItemTitle, onSignOut, onExport, onImport, onReplayOnboarding, onClose } = props
   const fileRef = useRef<HTMLInputElement>(null)
   return (
     <div className="overlay" role="dialog" aria-label="Settings">
@@ -2058,6 +2500,18 @@ function SettingsSection(props: {
         <CurrencyPresetEditor
           values={presets.currencies}
           onChange={(currencies) => onPresets({ ...presets, currencies })}
+        />
+
+        <RemindersSettings
+          key={reminders.settings ? reminders.settings.accountEmail : 'no-settings'}
+          session={session}
+          reminders={reminders}
+          busy={reminderBusy}
+          onToggleEmailReminders={onToggleEmailReminders}
+          onSave={onSaveReminderSettings}
+          onSendTest={onSendTestReminder}
+          onRetry={onRetryReminders}
+          testItemTitle={testItemTitle}
         />
 
         <h3>Sound</h3>
@@ -2205,8 +2659,9 @@ function TodayTab(props: {
   onGoToDeadline: (date: string) => void
   taskFormPreset?: { slot?: Slot; confidantId?: string } | null
   taskFormKey: number
+  reminders: ReminderUi
 }) {
-  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey } = props
+  const { state, tasks, log, tomorrowLog, tomorrow, weather, cleared, onComplete, onUndo, onAdd, onWeather, onPlanTomorrow, onAddJob, onScheduleShift, onSetJobException, onRemoveJobException, onSlotAdd, onDeleteTask, onDeleteJob, onFillMyDay, onGoToDeadline, taskFormPreset, taskFormKey, reminders } = props
   const freeTasks = tasks.filter((t) => t.freeAction && !t.slot)
   const openTasks = state.tasks.filter((t) => !t.done && !t.autoJobShift)
   const season = seasonForDate(todayISO())
@@ -2287,7 +2742,7 @@ function TodayTab(props: {
           <StarBorder key={slot.key} className="slot-card">
             <div className="slot-label">{slotLabel(slot.key, state.lifeStage)}</div>
             {task ? (
-              <TaskRow task={task} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />
+              <TaskRow task={task} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} reminders={reminders} />
             ) : (
               <button className="slot-empty-btn" onClick={() => onSlotAdd(slot.key)}>
                 <PersonaIcon name="plus" size={17} /> Add to {slotLabel(slot.key, state.lifeStage)}
@@ -2301,7 +2756,7 @@ function TodayTab(props: {
       <p className="hint">Quick things that don&apos;t use a time slot — a call, a 10-minute tidy.</p>
       {freeTasks.length === 0 && <p className="hint">No free actions for today.</p>}
       {freeTasks.map((t) => (
-        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />
+        <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} reminders={reminders} />
       ))}
 
       <h3>Open requests</h3>
@@ -2310,7 +2765,7 @@ function TodayTab(props: {
       {tasks
         .filter((t) => !t.slot && !t.freeAction)
         .map((t) => (
-          <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />
+          <TaskRow key={t.id} task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} reminders={reminders} />
         ))}
 
       <h3>Plan tomorrow — {dayLabel(tomorrow)}</h3>
@@ -2746,8 +3201,9 @@ function MementosTab(props: {
   onAddTemplate: (t: AdultTemplate) => void
   taskFormPreset?: { slot?: Slot; confidantId?: string } | null
   taskFormKey: number
+  reminders: ReminderUi
 }) {
-  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey } = props
+  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey, reminders } = props
   const [spotFilter, setSpotFilter] = useState<string | null>(null)
   const [newSpotName, setNewSpotName] = useState('')
   const [newSpotIcon, setNewSpotIcon] = useState('📍')
@@ -2933,19 +3389,19 @@ function MementosTab(props: {
       <h3>Recurring — the depths</h3>
       {recurring.length === 0 && <p className="hint">No recurring requests. Mark a task daily or weekly when you add it.</p>}
       <AnimatedList items={recurring} getKey={(t) => t.id}>
-        {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} />}
+        {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} reminders={reminders} />}
       </AnimatedList>
 
       <h3>One-off requests</h3>
       {oneOff.length === 0 && <p className="hint">No open one-off requests.</p>}
       <AnimatedList items={oneOff} getKey={(t) => t.id}>
-        {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} />}
+        {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} onSlot={onSlotTask} reminders={reminders} />}
       </AnimatedList>
       {done.length > 0 && (
         <>
           <h3>Cleared</h3>
           <AnimatedList items={done} getKey={(t) => t.id}>
-            {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} />}
+            {(t) => <TaskRow task={t} state={state} weather={weather} onComplete={onComplete} onUndo={onUndo} onDelete={onDeleteTask} reminders={reminders} />}
           </AnimatedList>
         </>
       )}
@@ -3004,8 +3460,9 @@ function TaskRow(props: {
   onUndo: (t: Task) => void
   onDelete?: (t: Task) => void
   onSlot?: (t: Task) => void
+  reminders?: ReminderUi
 }) {
-  const { task, state, weather, onComplete, onUndo, onDelete, onSlot } = props
+  const { task, state, weather, onComplete, onUndo, onDelete, onSlot, reminders } = props
   const confidant = state.confidants.find((c) => c.id === task.confidantId)
   const statLabels = task.stats.map((k) => STATS.find((s) => s.key === k)?.label).join(' + ')
   const xp = task.difficulty === 'hard' ? 2 : 1
@@ -3059,6 +3516,9 @@ function TaskRow(props: {
           </button>
         )}
       </div>
+      {reminders && !task.autoJobShift && (
+        <ReminderPicker kind="task" id={task.id} title={task.title} done={task.done} reminders={reminders} />
+      )}
     </div>
   )
 }
@@ -3626,8 +4086,9 @@ function CalendarTab(props: {
   onDeleteEvent: (e: PlannedEvent) => void
   onSetJobException: (jobId: string, date: string, exception: Omit<JobException, 'id' | 'date'> | null) => void
   onGoToStats: () => void
+  reminders: ReminderUi
 }) {
-  const { state, selectedDay, onSelect, onWeather, onAddDeadline, onAddEvent, onDeleteDeadline, onDeleteEvent, onSetJobException, onGoToStats } = props
+  const { state, selectedDay, onSelect, onWeather, onAddDeadline, onAddEvent, onDeleteDeadline, onDeleteEvent, onSetJobException, onGoToStats, reminders } = props
   const [view, setView] = useState(() => {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() }
@@ -3854,6 +4315,7 @@ function CalendarTab(props: {
                 >
                   × Delete
                 </button>
+                <ReminderPicker kind="deadline" id={d.id} title={d.title} reminders={reminders} />
               </div>
             )
           })}
@@ -3877,6 +4339,7 @@ function CalendarTab(props: {
             >
               × Delete
             </button>
+            <ReminderPicker kind="deadline" id={d.id} title={d.title} reminders={reminders} />
           </div>
         )
       })}
