@@ -12,9 +12,9 @@ alwaysApply: true
 - `src/lib/types.ts` — `AppState` and the domain types. No React, no storage.
 - `src/lib/logic.ts` — pure XP, rank, weather, gate, ability, and later-tier maths. No React, no `fetch`.
 - `src/lib/store.ts` — `localStorage` key `take-your-day:v1`, plus optional sync.
-- `server/src/index.ts` — Hono app. `server/src/db.ts` opens Neon. `server/src/db/schema.ts` is the Drizzle schema.
+- `server/src/app.ts` — Hono app. `server/src/index.ts` is the Worker entry and default-exports that app only. `server/src/db.ts` opens Neon. `server/src/db/schema.ts` is the Drizzle schema.
 - `public/sw.js`, `public/manifest.webmanifest`, `public/icons/` — PWA shell.
-- `wrangler.toml` is Pages. `wrangler.worker.toml` is the Worker. Do not merge them.
+- `wrangler.worker.toml` is the only Wrangler config. Worker name `take-your-day-api` serves `dist/` (Workers Static Assets, SPA fallback) and `/api/*` (Hono, `run_worker_first`). Do not add a Pages config back, and do not put a custom-domain route in the toml.
 
 ## AppState is the contract
 
@@ -35,9 +35,9 @@ The API writes one row in `user_state` for `FIXED_USER_ID`. It does not write `t
 
 ## Offline and sync
 
-The app must work with `VITE_API_URL` unset. `loadLocal` / `saveLocal` must not throw. `checkApi` results are `local` (no URL), `synced` (health returned ok), or `offline` (URL set, health failed). Copy in the header is "Synced", "Local mode — not synced", and "Local mode". Leave that wording.
+Vite dev with `VITE_API_URL` unset stays on localStorage. A production build with it unset or empty calls same-origin `/api` (`API_URL` is `''`). A non-empty value is an absolute origin with no trailing slash. `loadLocal` / `saveLocal` must not throw. `checkApi` results are `local` (dev, no URL), `synced` (health returned ok), or `offline` (API configured but health failed). Copy in the header is "Synced", "Local mode — not synced", and "Local mode". Leave that wording.
 
-`pushToApi` and `pullFromApi` go to `${VITE_API_URL}/api/state`. Do not send state anywhere else. A failed sync is a status, not an exception.
+`pushToApi` and `pullFromApi` go to `${API_URL}/api/state` (same-origin when `API_URL` is empty). Do not send state anywhere else. A failed sync is a status, not an exception.
 
 ```ts
 // Do: keep the health check in store.ts as the gate for "synced".

@@ -1,6 +1,6 @@
 ---
 description: Production deploys for Take Your Day — manual workflow only, one Cloudflare account, no preview.
-globs: .github/workflows/**,wrangler.toml,wrangler.worker.toml,scripts/deploy-*.mjs
+globs: .github/workflows/**,wrangler.worker.toml,scripts/deploy-*.mjs,scripts/smoke-worker.mjs,scripts/attach-worker-domain.mjs
 alwaysApply: true
 ---
 
@@ -8,20 +8,18 @@ alwaysApply: true
 
 Do not deploy unless the user explicitly asks. A push or merge to `main` must not deploy.
 
-Production is one Cloudflare account, the one Humza named for this project: `e6d408ebc85e159e6e22ee963641d342`. That id is not stored in the repo. Pass it as `CLOUDFLARE_ACCOUNT_ID` (the GitHub Actions secret, or gitignored `.env.deploy` for a local deploy). Do not write `account_id` into `wrangler.toml` or `wrangler.worker.toml`. Do not deploy this project to any other account, and do not invent a different id.
+Production is one Cloudflare account, the one Humza named for this project: `e6d408ebc85e159e6e22ee963641d342`. That id is not stored in the repo. Pass it as `CLOUDFLARE_ACCOUNT_ID` (the GitHub Actions secret, or gitignored `.env.deploy` for a local deploy). Do not write `account_id` into `wrangler.worker.toml`. Do not deploy this project to any other account, and do not invent a different id.
 
-The workflow is `.github/workflows/deploy.yml`. Trigger is `workflow_dispatch` only. Do not add `push` or `pull_request`. The Pages command is:
+The workflow is `.github/workflows/deploy.yml`. Trigger is `workflow_dispatch` only. Do not add `push` or `pull_request`. Do not add a Pages deploy. The Pages project `take-your-day` stays until a person deletes it after the Worker is verified. Do not delete it from an agent.
 
-```bash
-wrangler pages deploy dist --project-name take-your-day --branch main
-```
+Worker deploy is `wrangler deploy -c wrangler.worker.toml` after `npm run build`. Worker name is `take-your-day-api`. Keep that name so the `DATABASE_URL` secret and `https://take-your-day-api.humzab.workers.dev` survive. `workers_dev` stays true. Assets are `dist/` with `not_found_handling = "single-page-application"` and `run_worker_first = ["/api/*"]`. Do not put `routes` with `custom_domain = true` in the toml: a hostname still bound to Pages would fail the deploy. The workflow input `attach_domain` (default true) calls `PUT /accounts/{account_id}/workers/domains` after a zone lookup for `humza.website`. A failed attach prints the API error and must not fail the job.
 
-That is the production branch. Do not add a preview deploy, a `--branch preview` script, or a second Pages project. Worker deploy is `wrangler deploy -c wrangler.worker.toml`. Worker name is `take-your-day-api` (`wrangler.worker.toml`). Pages project name is `take-your-day`.
+The production build sets `VITE_API_URL` empty so the client calls same-origin `/api`. Do not bake the workers.dev origin into the workflow build. An absolute `VITE_API_URL` is still valid for a local build.
 
-Local equivalents, only when a deploy was requested: `npm run deploy:api`, `npm run deploy:web`, `npm run deploy`. `deploy:web` requires `VITE_API_URL` in the environment or in gitignored `.env.deploy`. The shell wins over the file.
+Local equivalents, only when a deploy was requested: `npm run deploy:web` (build), `npm run deploy:api`, `npm run deploy` (build, then Worker). The shell wins over `.env.deploy`. Local deploy does not attach the custom domain.
 
-After a deploy, `GET <origin>/api/health` must return `ok: true` and `database: "neon"`. The workflow curls that and fails otherwise. A body of `database: "local-memory-stub"` means the Worker secret is missing or the ping failed. Do not declare the deploy done on a stub response.
+After a deploy, `GET <workers.dev>/api/health` must return `ok: true` and `database: "neon"`. The workflow also checks `/`, `/mementos`, `/manifest.webmanifest`, and `/sw.js`, and round-trips `/api/state` by writing back the body it read. Do not PUT a new test payload: there is one `user_state` row. A body of `database: "local-memory-stub"` means the Worker secret is missing or the ping failed. Do not declare the deploy done on a stub response. When attach succeeded, the same checks run against `https://take-your-day.humza.website` if it resolves. DNS or certificate failure there is a warning.
 
-Leave `VITE_API_URL` empty until the first Worker deploy prints a `https://….workers.dev` origin. Do not invent a live URL in the README, the workflow, or the toml files. Do not guess a custom domain.
+Known hosts, already in the README: `https://take-your-day-api.humzab.workers.dev` and, once attached, `https://take-your-day.humza.website`. Do not invent a different URL.
 
-Minimum token permissions, from the README: Workers Scripts Edit, Cloudflare Pages Edit, Account read.
+Workers Scripts Edit and Account read cover the Worker deploy. The attach step also needs zone read and Workers custom-domain edit. A missing permission shows up as the API error in the warning.
