@@ -143,8 +143,10 @@ export function saveThemeId(id: ThemeId, storage?: ThemeStorageLike | null): voi
 }
 
 /** App version. Keep in sync with `version` in package.json.
- *  0.0.1 while the app is still being built; 0.1.0 once the decided
- *  feature set is complete; semver after that (patch for fixes, minor
- *  for features). The Worker's /api/health version string is separate
- *  infra and is not this number. */
-export const APP_VERSION = '0.0.1'
+ *  v1.0.0: the decided feature set is complete and then some — the
+ *  planned 0.1.0 step was skipped at the owner's call. Semver from
+ *  here (patch for fixes, minor for features). The Worker's
+ *  /api/health version string is separate infra and is not this
+ *  number. The one-time what's-new celebration lives in
+ *  src/lib/release.ts; full history in CHANGELOG.md. */
+export const APP_VERSION = '1.0.0'

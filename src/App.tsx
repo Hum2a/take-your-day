@@ -118,6 +118,13 @@ import {
   type SoundPackId,
 } from './lib/sound'
 import { shareCallingCard } from './lib/calling-card'
+import {
+  loadSeenVersion,
+  saveSeenVersion,
+  shouldShowWhatsNew,
+  versionLabel,
+  WHATS_NEW_FEATURES,
+} from './lib/release'
 import { moodForTab, music, type MusicSnapshot, type MusicSource } from './lib/music'
 import {
   REMINDER_OPTIONS,
@@ -561,6 +568,25 @@ export default function App() {
   const toastTimers = useRef<number[]>([])
   // First-run onboarding (flag lives outside the synced state, see store).
   const [showOnboarding, setShowOnboarding] = useState(() => !isOnboarded())
+  // One-time what's-new celebration (src/lib/release.ts): shown on first
+  // open after an update, once per device, never stacked on onboarding.
+  const [showWhatsNew, setShowWhatsNew] = useState(() =>
+    shouldShowWhatsNew(loadSeenVersion(), APP_VERSION, isOnboarded()),
+  )
+
+  useEffect(() => {
+    if (!showWhatsNew) return
+    // Fanfare to go with the confetti. Guarded by the sound engine (and
+    // the master mute); autoplay policy may keep this first one silent.
+    const timer = window.setTimeout(() => playSound('rankUp'), 350)
+    return () => window.clearTimeout(timer)
+  }, [showWhatsNew])
+
+  function dismissWhatsNew() {
+    saveSeenVersion()
+    setShowWhatsNew(false)
+    playSound('complete')
+  }
   // Settings is a full section (overlay), not an eighth tab — the tab bar
   // stays at seven, per the mobile-PWA rules. Opened from the footer.
   const [showSettings, setShowSettings] = useState(false)
@@ -719,6 +745,7 @@ export default function App() {
   // primary button when it opens. (Onboarding is excluded: it needs a
   // choice, not a dismissal.)
   const overlayOpen =
+    showWhatsNew ||
     rankUps.length > 0 ||
     confidantRankUp !== null ||
     gateBlocked !== null ||
@@ -744,6 +771,7 @@ export default function App() {
   }, [overlayOpen])
 
   function closeTopOverlay() {
+    if (showWhatsNew) return dismissWhatsNew()
     if (showSettings) return setShowSettings(false)
     if (accountPrompt) return setAccountPrompt(null)
     if (newSeason !== null) return setNewSeason(null)
@@ -889,6 +917,8 @@ export default function App() {
   function dismissOnboarding(lifeStage: LifeStage) {
     setState((s) => ({ ...s, lifeStage, workdays: normalizeWorkdays(s.workdays) }))
     markOnboarded()
+    // New users get onboarding, not the what's-new celebration.
+    saveSeenVersion()
     setShowOnboarding(false)
   }
 
@@ -902,6 +932,7 @@ export default function App() {
       confidants: [...s.confidants, ...sample.confidants],
     }))
     markOnboarded()
+    saveSeenVersion()
     setShowOnboarding(false)
     pushToast('Sample day added — delete anything you don’t want')
   }
@@ -2105,9 +2136,7 @@ export default function App() {
         <button className="settings-btn" onClick={() => setShowSettings(true)}>
           <PersonaIcon name="settings" size={18} /> Settings
         </button>
-        <p className="version-line">
-          Take Your Day v{APP_VERSION} · {activeTheme.label}
-        </p>
+        <p className="version-line">{versionLabel(activeTheme.label)}</p>
       </footer>
 
       {showOnboarding && (
@@ -2250,6 +2279,34 @@ export default function App() {
                 </button>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {showWhatsNew && (
+        <div className="overlay" role="dialog" aria-label="What's new">
+          <div className="rankup-card whats-new-card">
+            <CelebrationConfetti />
+            <div className="starburst" aria-hidden="true">★</div>
+            <p className="celebration-heading"><SparklesText>Version 1.0!</SparklesText></p>
+            <p>
+              <strong>Take Your Day v{APP_VERSION}</strong> — the full game is here.
+            </p>
+            <ul className="whats-new-list">
+              {WHATS_NEW_FEATURES.map((feature) => (
+                <li key={feature.title}>
+                  <span className="whats-new-icon" aria-hidden="true">{feature.icon}</span>
+                  <span>
+                    <strong>{feature.title}</strong>
+                    <small>{feature.blurb}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="rankup-sub">
+              Find this list again any time in Settings → What&apos;s new / About. Now — take your day.
+            </p>
+            <button className="btn-primary btn-block" onClick={dismissWhatsNew}>Take it!</button>
           </div>
         </div>
       )}
@@ -3052,13 +3109,25 @@ function SettingsSection(props: {
           onChange={onToggleSeasonal}
         />
 
-        <h3>Version</h3>
+        <h3>What&apos;s new / About</h3>
         <p>
-          Take Your Day v{APP_VERSION} · {themeForId(themeId).label}
+          <strong>{versionLabel(themeForId(themeId).label)}</strong>
         </p>
         <p className="hint">
-          v0.0.1 while the app is still being built; v0.1.0 once the decided feature set is complete.
+          Version 1.0 — the decided feature set is complete. Semver from here: patch for fixes, minor
+          for features.
         </p>
+        <ul className="whats-new-list whats-new-list--settings">
+          {WHATS_NEW_FEATURES.map((feature) => (
+            <li key={feature.title}>
+              <span className="whats-new-icon" aria-hidden="true">{feature.icon}</span>
+              <span>
+                <strong>{feature.title}</strong>
+                <small>{feature.blurb}</small>
+              </span>
+            </li>
+          ))}
+        </ul>
 
         <h3>Your data</h3>
         <p className="hint">
@@ -3097,7 +3166,6 @@ function SettingsSection(props: {
           <p className="hint">Not signed in — use the sign-in form at the top of the app to save your days to an account.</p>
         )}
 
-        <h3>About</h3>
         <p className="hint">
           Take Your Day is a Persona-inspired habit tracker: three slots a day, five social stats, Confidants with
           Arcana, Mementos requests, Calling Card targets, and a Velvet Room. Original art and sounds only — the
