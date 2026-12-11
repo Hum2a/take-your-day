@@ -102,7 +102,11 @@ Settings → Sound has the picker plus per-pack preview taps
 
 ## Version
 
-The app is v0.0.1 while it is still being built; it becomes v0.1.0 once the decided feature set is complete, then semver (patch for fixes, minor for features). Keep `version` in `package.json` and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer shows "Take Your Day vX · <active theme> theme". Do not touch the Worker's `/api/health` version string — that is infra.
+The app is **v1.0.0** (the planned 0.1.0 step was skipped at the owner's call); semver from here (patch for fixes, minor for features). Keep `version` in `package.json` (and the lockfile root entries — `npm version <x> --no-git-tag-version` does both) and `APP_VERSION` in `src/lib/themes.ts` in sync; the footer and Settings → What's new / About show "Take Your Day vX · <active theme> theme" via `versionLabel` in `src/lib/release.ts`. Do not touch the Worker's `/api/health` version string — that is infra.
+
+## What's new celebration
+
+`src/lib/release.ts` owns the headline feature list and the once-per-device flag (`take-your-day:whats-new-seen`, localStorage only, never synced). When `APP_VERSION` moves past the seen version, the App shows a one-time celebration overlay (confetti + fanfare + feature list, Escape/button dismisses and records the version). Brand-new users never see it — finishing onboarding records the current version as seen. The same list renders permanently in Settings → What's new / About. On a version bump, refresh `WHATS_NEW_FEATURES` and add a `CHANGELOG.md` entry.
 
 ## Rules for agents
 

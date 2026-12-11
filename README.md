@@ -5,20 +5,24 @@
 
 A Persona-*inspired* habit tracker — your real life, run like a Persona day.
 Three time slots a day, five social stats, Confidants with Arcana and ranks,
-and Mementos requests. All UI is original (Persona 5 red/black slanted panels, or the Persona 3
-deep-blue moonlight theme). The one exception: the app icon, favicon and link-preview image
+and Mementos requests. All UI is original, in three selectable themes
+(Persona 5 red/black, Persona 3 deep-blue moonlight, Persona 4 bright-yellow
+Midnight Channel). The one exception: the app icon, favicon and link-preview image
 use the real Phantom Thieves logo, at the owner's explicit request for this
 personal project — see `src/lib/themes.ts`.
 
 ## Version
 
-The app is **v0.0.1** while it is still being built. It becomes **v0.1.0** once
-the decided feature set is complete, then follows semver (patch for fixes,
-minor for features). The version lives in `version` in `package.json` and in
-`APP_VERSION` in `src/lib/themes.ts` — keep the two in sync — and is shown in
-the footer as "Take Your Day v0.0.1 · Persona 5 theme" (or the active
-theme's label). The Worker's
-`/api/health` version string is separate infra and is not this number.
+The app is **v1.0.0** — the decided feature set is complete (the planned
+0.1.0 step was skipped at the owner's call). Semver from here: patch for
+fixes, minor for features. The version lives in `version` in `package.json`
+and in `APP_VERSION` in `src/lib/themes.ts` — keep the two in sync — and is
+shown in the footer as "Take Your Day v1.0.0 · Persona 5 theme" (or the
+active theme's label) and in **Settings → What's new / About**. First open
+after an update shows a one-time what's-new celebration, once per device
+(`src/lib/release.ts`). Full history: [`CHANGELOG.md`](CHANGELOG.md). The
+Worker's `/api/health` version string is separate infra and is not this
+number.
 
 ## Themes
 
@@ -75,6 +79,11 @@ Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
 
 Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.cursor/rules/). [`docs/PRODUCT.md`](docs/PRODUCT.md) summarises the product as this repo describes it. The full plan is still the file named above; it is not checked in.
 
+Lane split: **Turtwig owns app functionality** (`src/`, app assets in
+`public/`, docs); **Mudkip owns infrastructure** (`server/`, `.github/`
+workflows, Wrangler/Cloudflare setup, migrations, secrets). Don't cross
+into the other lane unless Humza asks.
+
 ## What the MVP does
 
 - **Today** — Morning / Afternoon / Evening slots. Add a task, put it in a slot, complete it, watch stat XP move.
@@ -115,7 +124,7 @@ Battles/combat. Sign-in is email magic link, plus optional Google. Server state 
 - **Adult-life admin templates (Mementos)** — once a life stage is picked, one tap adds ordinary requests for pay bills, grocery shop, laundry, book an appointment, clean the flat, call family, meal prep, or an admin hour, each with sensible stat/recurrence defaults.
 - **Persona pickers (every form)** — no native dropdowns: stats are slanted colour chips, slots are life-stage cards, Confidants and local spots are picked from your existing ones as cards, the 22 Arcana are a grid with taken ones marked, dates offer Today / Tomorrow / +3 / +7 chips with an exact-date fallback, and filters, weather, workdays, life stage and sound all share the same starburst-marked picker system (`src/components/Pickers.tsx`). Same values as before — only the picking changed.
 - **Bespoke component effects** — animated Lucide-style tab/settings/sound/add/complete icons (Animate UI core), comic/sparkle/shuffle text, rough-notation highlighter strokes, star confetti, click sparks, number ticker and odometer counters, static noise + CSS halftone textures, star borders, staggered lists, a date/season/weather marquee ticker, blur-fade entrances and a pixel reveal for fused routines. Ideas adapted from Magic UI (MIT), React Bits and Animate UI (MIT + Commons Clause; notices in `src/components/effects.tsx`), restyled to the active theme in plain CSS. Motion is the only animation runtime; confetti and rough-notation are lazy-loaded, and every effect honours `prefers-reduced-motion`. The Phantom Thieves logo is also vectorised at build time with Humza's `pngtosvg.js` for crisp in-app use and the SVG favicon (PNGs remain for PWA icons).
-- **Settings (footer)** — one home for the controls that used to be scattered: life stage, workdays, presets (workplaces, roles, currencies), sound on/off, music, theme picker (Persona 5 / Persona 3 / Persona 4), version, export/import, account state, and replaying the tour. It is a section, not an eighth tab — the tab bar stays at seven.
+- **Settings (footer)** — one home for the controls that used to be scattered: life stage, workdays, presets (workplaces, roles, currencies), reminders, sound on/off + sound pack, music, theme picker (Persona 5 / Persona 3 / Persona 4), seasonal touches, What's new / About (version + headline features), export/import, account state, and replaying the tour. It is a section, not an eighth tab — the tab bar stays at seven.
 - **Background music (Settings → Music)** — off by default and never autoplays. Pick the **built-in groove** (an original acid-jazz loop synthesized live with WebAudio — walking bass, chord stabs, brushed drums; dreamier in the Velvet Room, tenser in Mementos, and a slower piano-led
   minor-key variant in the Persona 3 theme and a brighter pop-funk variant in the Persona 4 theme; no game music or audio files) or **your own music** (pick an audio file from your device; it loops from IndexedDB on that device only and is never uploaded, synced or exported). Volume and play/pause live in Settings; the master sound toggle mutes music too, and playback pauses while the app is hidden.
 - **Fill my day (Today)** — one tap slots open requests into today's empty slots: soonest planned date first, stats spread across the day, never overwriting a filled slot, never slotting a rain-blocked outdoor task, a task already planned for tomorrow, or one whose Confidant is gate-blocked. On a picked life stage's workday it also shapes the day — energising before work, light at lunch, home/admin after work; days off fill as before.
@@ -299,6 +308,13 @@ take-your-day/
       logic.ts                # XP/rank + Confidant-points + weather/gates/abilities/recurring maths (pure)
       logic.test.ts           # Vitest tests for that maths
       store.ts                # localStorage + optional API sync
+      themes.ts               # theme registry + APP_VERSION
+      release.ts              # what's-new features + once-per-device celebration flag
+      sound.ts / music.ts     # original WebAudio sounds, packs and grooves (no audio files)
+      seasonal.ts             # seasonal events + midnight-egg rules
+      review.ts               # weekly review aggregation + trophies
+      calling-card.ts         # Calling Card PNG export (on-device canvas)
+      reminders.ts            # reminder picker helpers + status labels
   server/
     src/app.ts                # Hono API (Neon when DATABASE_URL is bound, else stub)
     src/index.ts              # Worker entry. fetch and scheduled only.
@@ -332,4 +348,4 @@ take-your-day/
 - The normalized tables (`tasks`, `confidants`, `day_logs`, and the v1 tables) are not filled by the API yet. v1 data rides inside the `user_state` JSON.
 - API routes are unit-tested with a mocked database. There is no browser e2e and no test that talks to a real Neon host.
 - Not installed or played on a real phone in this environment.
-- The Pages project is deleted. The live site is https://take-your-day.humza.website on the Worker. This change does not deploy or migrate the live database.
+- The Pages project is deleted. The live site is https://take-your-day.humza.website on the Worker. Deploys and migrations are dispatch-only GitHub workflows (Actions → Deploy / Migrate); merging to `main` never deploys by itself.
