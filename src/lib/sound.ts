@@ -233,6 +233,13 @@ export interface SoundEngine {
   readonly enabled: boolean
   setEnabled(enabled: boolean): void
   play(name: SoundName, delaySeconds?: number): void
+  /**
+   * The shared AudioContext, created lazily. Background music
+   * (src/lib/music.ts) connects its own quieter master gain to this
+   * context so effects and music coexist on one context. Only call
+   * this from a user gesture.
+   */
+  ensureContext(): AudioContextLike | null
 }
 
 export function createSoundEngine(options: SoundEngineOptions = {}): SoundEngine {
@@ -314,6 +321,9 @@ export function createSoundEngine(options: SoundEngineOptions = {}): SoundEngine
     setEnabled(next: boolean) {
       enabled = next
       saveSoundEnabled(next, storage)
+    },
+    ensureContext() {
+      return ensureContext()
     },
     play(name: SoundName, delaySeconds = 0) {
       if (!enabled) return

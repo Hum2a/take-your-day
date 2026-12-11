@@ -43,6 +43,7 @@ Use these words. Do not rename them in UI copy or in types.
 | Presets | User-written workplace, role and currency lists (Settings → Presets) so adding a job is picking, not typing. |
 | Full-time job | Mon–Fri, Afternoon slot by default (both editable); workday shifts auto-created over a rolling 4-week window, with per-date annual-leave / half-day exceptions. |
 | New Game+ | An explicit new season. Not a wipe. |
+| Music | Settings → Music. Off by default, never autoplays. Built-in groove is an original WebAudio loop (per-tab moods); your own music is a user-picked file in IndexedDB on that device only, never uploaded or synced. Master sound toggle mutes it too. |
 
 ## Numbers the code and README agree on
 
