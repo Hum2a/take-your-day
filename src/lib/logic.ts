@@ -33,10 +33,13 @@ import type {
   DayLog,
   Deadline,
   Difficulty,
+  CurrencyPreset,
   Job,
+  JobException,
   LifeStage,
   Location,
   PlannedEvent,
+  Presets,
   Season,
   Slot,
   StatGate,
@@ -46,7 +49,7 @@ import type {
   Task,
   Weather,
 } from './types'
-import { addDaysISO, DEFAULT_LOCATIONS, DEFAULT_WORKDAYS, LIFE_STAGES, SLOTS, uid } from './types'
+import { addDaysISO, DEFAULT_LOCATIONS, DEFAULT_PRESETS, DEFAULT_WORKDAYS, LIFE_STAGES, SLOTS, uid } from './types'
 
 export const XP_PER_RANK = 10
 export const MAX_STAT_RANK = 5
@@ -826,6 +829,7 @@ export function fillMyDay(
     .filter(
       (t) =>
         !t.done &&
+        !t.autoJobShift &&
         !t.freeAction &&
         !slottedToday.has(t.id) &&
         !plannedTomorrow.has(t.id) &&
@@ -1075,4 +1079,264 @@ export function takenArcana(confidants: Pick<Confidant, 'arcana'>[]): string[] {
  *  step outside the ranks that exist. */
 export function clampStep(value: number, min: number, max: number, delta: number): number {
   return Math.min(max, Math.max(min, value + delta))
+}
+
+/* ---------------- Presets, currencies, full-time jobs ----------------
+ * Presets make adding a job picking, not typing. Currencies are labels:
+ * amounts keep their existing mechanics, balances are kept per currency,
+ * and nothing is ever converted. Full-time jobs auto-create their shifts
+ * (Mon–Fri, afternoon slot by default) over a rolling window, with
+ * annual-leave / half-day exceptions per date. */
+
+function normalizeStringPresets(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function normalizeCurrencyPresets(value: unknown): CurrencyPreset[] {
+  if (!Array.isArray(value)) return DEFAULT_PRESETS.currencies.map((c) => ({ ...c }))
+  const seen = new Set<string>()
+  const out: CurrencyPreset[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const { code, symbol } = item as Partial<CurrencyPreset>
+    if (typeof code !== 'string' || typeof symbol !== 'string') continue
+    const cleanCode = code.trim().toUpperCase()
+    const cleanSymbol = symbol.trim()
+    if (!/^[A-Z]{3}$/.test(cleanCode) || !cleanSymbol || seen.has(cleanCode)) continue
+    seen.add(cleanCode)
+    out.push({ code: cleanCode, symbol: cleanSymbol })
+  }
+  return out
+}
+
+/** Old saves have no presets at all: they get the seeded currencies and
+ *  empty workplace/role lists. Malformed entries are dropped, duplicates
+ *  (case-insensitive for names, by code for currencies) collapse. An
+ *  explicitly emptied currency list stays empty — the job form falls
+ *  back to yen. */
+export function normalizePresets(value: unknown): Presets {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {
+      workplaces: [],
+      roles: [],
+      currencies: DEFAULT_PRESETS.currencies.map((c) => ({ ...c })),
+    }
+  }
+  const p = value as Partial<Presets>
+  return {
+    workplaces: normalizeStringPresets(p.workplaces),
+    roles: normalizeStringPresets(p.roles),
+    currencies: normalizeCurrencyPresets(p.currencies),
+  }
+}
+
+/** Add a value to a preset list (trimmed, no case-insensitive dupes). */
+export function addPresetValue(list: string[], value: string): string[] {
+  const trimmed = value.trim()
+  if (!trimmed) return list
+  if (list.some((item) => item.toLowerCase() === trimmed.toLowerCase())) return list
+  return [...list, trimmed]
+}
+
+/** The currency a job pays in. Old jobs have none: yen, as before. */
+export function jobCurrency(job: Pick<Job, 'currency'>): string {
+  return job.currency?.trim().toUpperCase() || 'JPY'
+}
+
+export function currencySymbol(code: string, presets?: Presets): string {
+  const clean = code.trim().toUpperCase()
+  const found =
+    presets?.currencies.find((c) => c.code === clean) ??
+    DEFAULT_PRESETS.currencies.find((c) => c.code === clean)
+  return found?.symbol ?? `${clean} `
+}
+
+/** "£500", "¥5,000", "CHF 500" for a currency with no known symbol. */
+export function formatMoney(amount: number, code: string, presets?: Presets): string {
+  const shown = amount.toLocaleString('en-GB', { maximumFractionDigits: 2 })
+  return `${currencySymbol(code, presets)}${shown}`
+}
+
+/** Pay balances by currency: the yen balance plus per-currency balances.
+ *  Only positive balances, yen first. Never converted or summed across
+ *  currencies — £500 + ¥5,000 is not a number. */
+export function payBalances(state: Pick<AppState, 'yen' | 'balances'>): { code: string; amount: number }[] {
+  const out: { code: string; amount: number }[] = []
+  if ((state.yen ?? 0) > 0) out.push({ code: 'JPY', amount: state.yen ?? 0 })
+  for (const [code, amount] of Object.entries(state.balances ?? {})) {
+    const clean = code.trim().toUpperCase()
+    if (clean === 'JPY' || typeof amount !== 'number' || !(amount > 0)) continue
+    out.push({ code: clean, amount })
+  }
+  return out
+}
+
+/** Credit a completed shift's pay to the right balance. */
+export function creditPay(
+  state: Pick<AppState, 'yen' | 'balances'>,
+  amount: number,
+  code: string,
+): { yen: number; balances: Record<string, number> } {
+  const clean = code.trim().toUpperCase() || 'JPY'
+  if (clean === 'JPY') return { yen: (state.yen ?? 0) + amount, balances: { ...(state.balances ?? {}) } }
+  const balances = { ...(state.balances ?? {}) }
+  balances[clean] = (balances[clean] ?? 0) + amount
+  return { yen: state.yen ?? 0, balances }
+}
+
+/** How many days ahead full-time shifts are auto-created. Topped up on
+ *  load, so the window rolls forward as days pass. */
+export const FULL_TIME_WINDOW_DAYS = 28
+
+export function jobExceptionFor(job: Pick<Job, 'exceptions'>, date: string): JobException | undefined {
+  return (job.exceptions ?? []).find((e) => e.date === date)
+}
+
+/** The shift a full-time job should have on a date, or null for a
+ *  non-workday / annual-leave day. Half days pay half (rounded). */
+export function fullTimeShiftFor(
+  job: Job,
+  date: string,
+): { slot: Slot; pay: number } | null {
+  if (job.kind !== 'full-time') return null
+  if (!normalizeWorkdays(job.workdays).includes(isoWeekday(date))) return null
+  const exception = jobExceptionFor(job, date)
+  if (exception?.kind === 'annual-leave') return null
+  if (exception?.kind === 'half-day') {
+    return { slot: exception.half ?? 'afternoon', pay: Math.round(job.yenPerShift / 2) }
+  }
+  return { slot: job.slot ?? 'afternoon', pay: job.yenPerShift }
+}
+
+function shiftTitle(job: Job, exception?: JobException): string {
+  const base = `${job.title} workday`
+  if (exception?.kind === 'half-day') return `${base} (half day)`
+  return base
+}
+
+/**
+ * Top up auto-created shifts for every full-time job over the next
+ * FULL_TIME_WINDOW_DAYS days (today included). Idempotent: a date that
+ * already has its shift is left alone unless an exception moved it, and
+ * completed shifts are never touched (no clawing back pay or history).
+ * Annual leave removes that date's uncompleted auto shift; a half day
+ * moves it and halves its pay. If the target slot is already taken by
+ * another task, the shift is still created for that date but does not
+ * steal the slot. Returns the same state object when nothing changed,
+ * so callers can run it on every load without churn.
+ */
+export function ensureFullTimeShifts(state: AppState, today: string): AppState {
+  const jobs = (state.jobs ?? []).filter((j) => j.kind === 'full-time')
+  if (jobs.length === 0) return state
+  let tasks = state.tasks
+  let days = state.days
+  let changed = false
+
+  const setSlotRef = (date: string, slot: Slot, taskId: string | null) => {
+    const log = days[date] ?? { date, slots: {}, completed: [] }
+    const slots = { ...log.slots }
+    if (taskId === null) {
+      if (slots[slot] === undefined) return
+      delete slots[slot]
+    } else {
+      if (slots[slot] === taskId) return
+      if (slots[slot]) return // never steal another task's slot
+      slots[slot] = taskId
+    }
+    days = { ...days, [date]: { ...log, slots } }
+    changed = true
+  }
+
+  for (const job of jobs) {
+    for (let i = 0; i < FULL_TIME_WINDOW_DAYS; i++) {
+      const date = addDaysISO(today, i)
+      const wanted = fullTimeShiftFor(job, date)
+      const existing = tasks.find((t) => t.jobId === job.id && t.date === date && t.autoJobShift)
+      if (!wanted) {
+        // Annual leave / non-workday: remove the uncompleted auto shift.
+        if (existing && !existing.done) {
+          tasks = tasks.filter((t) => t.id !== existing.id)
+          changed = true
+          const log = days[date]
+          if (log) {
+            for (const slot of Object.keys(log.slots) as Slot[]) {
+              if (log.slots[slot] === existing.id) setSlotRef(date, slot, null)
+            }
+          }
+        }
+        continue
+      }
+      const exception = jobExceptionFor(job, date)
+      if (!existing) {
+        const task: Task = {
+          id: uid(),
+          title: shiftTitle(job, exception),
+          stats: [...job.stats],
+          difficulty: 'normal',
+          slot: wanted.slot,
+          date,
+          done: false,
+          jobId: job.id,
+          yen: wanted.pay,
+          currency: jobCurrency(job),
+          autoJobShift: true,
+        }
+        tasks = [...tasks, task]
+        changed = true
+        setSlotRef(date, wanted.slot, task.id)
+      } else if (!existing.done) {
+        // Exception added/removed since creation: move + reprice it.
+        if (
+          existing.slot !== wanted.slot ||
+          existing.yen !== wanted.pay ||
+          existing.title !== shiftTitle(job, exception) ||
+          existing.currency !== jobCurrency(job)
+        ) {
+          const oldSlot = existing.slot
+          tasks = tasks.map((t) =>
+            t.id === existing.id
+              ? { ...t, slot: wanted.slot, yen: wanted.pay, title: shiftTitle(job, exception), currency: jobCurrency(job) }
+              : t,
+          )
+          changed = true
+          if (oldSlot && oldSlot !== wanted.slot) {
+            const log = days[date]
+            if (log?.slots[oldSlot] === existing.id) setSlotRef(date, oldSlot, null)
+          }
+          setSlotRef(date, wanted.slot, existing.id)
+        } else {
+          setSlotRef(date, wanted.slot, existing.id)
+        }
+      }
+    }
+  }
+  if (!changed) return state
+  return { ...state, tasks, days }
+}
+
+/** True for an auto-created full-time shift whose day has not arrived —
+ *  hidden from request lists so 4 weeks of workdays don't flood them. */
+export function isFutureAutoShift(task: Pick<Task, 'autoJobShift' | 'date'>, today: string): boolean {
+  return !!task.autoJobShift && !!task.date && task.date > today
+}
+
+/** Next auto shift date for a full-time job (today or later), if any. */
+export function nextShiftDate(state: Pick<AppState, 'tasks'>, jobId: string, today: string): string | null {
+  const dates = state.tasks
+    .filter((t) => t.jobId === jobId && t.autoJobShift && !t.done && t.date && t.date >= today)
+    .map((t) => t.date as string)
+    .sort()
+  return dates[0] ?? null
 }
