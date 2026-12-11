@@ -4,6 +4,9 @@ import {
   applyConfidantPointsWithGates,
   arcanaStat,
   buildCompendium,
+  captureConfidantDelete,
+  captureTargetDelete,
+  captureTaskDelete,
   confidantAbilities,
   confidantPointsFor,
   daysSinceLastSeen,
@@ -15,6 +18,7 @@ import {
   deleteLocationFromState,
   deleteTargetFromState,
   deleteTaskFromState,
+  fillMyDay,
   floorsCleared,
   hasRainBonus,
   isAllOutAttack,
@@ -23,6 +27,10 @@ import {
   jobShiftRewards,
   newGamePlusXp,
   rankUpsFromXp,
+  restoreConfidantFromState,
+  restoreDeadlineFromState,
+  restoreTargetFromState,
+  restoreTaskFromState,
   rolloverRecurring,
   sampleDay,
   seasonForDate,
@@ -33,6 +41,7 @@ import {
   upcomingEvents,
   weeklyRecurringCompletions,
   withDefaultLocations,
+  xpByDay,
   xpToNextRank,
 } from './logic'
 import type { AppState, Confidant, DayLog, Task } from './types'
@@ -458,5 +467,178 @@ describe('usability: deletes', () => {
     expect(deleteEventFromState(s, 'e1').events).toHaveLength(0)
     expect(deleteDowntimeFromState(s, 'w1').downtime).toHaveLength(0)
     expect(s.deadlines).toHaveLength(1) // originals untouched
+  })
+})
+
+describe('batch 2: fill my day', () => {
+  const base = (): AppState => {
+    const s = emptyState()
+    s.tasks = [
+      { id: 't1', title: 'Run', stats: ['guts'], difficulty: 'normal', done: false, date: '2026-12-10' },
+      { id: 't2', title: 'Read', stats: ['knowledge'], difficulty: 'normal', done: false },
+      { id: 't3', title: 'Cook', stats: ['proficiency'], difficulty: 'normal', done: false, setting: 'outdoor' },
+      { id: 't4', title: 'Done already', stats: ['charm'], difficulty: 'normal', done: true, doneDate: '2026-12-10' },
+      { id: 't5', title: 'Free call', stats: ['kindness'], difficulty: 'normal', done: false, freeAction: true },
+      { id: 't6', title: 'With Maya', stats: ['charm'], difficulty: 'normal', done: false, confidantId: 'c1' },
+    ]
+    s.confidants = [
+      {
+        id: 'c1',
+        name: 'Maya',
+        arcana: 'Lovers',
+        colour: '#ff4fa3',
+        rank: 2,
+        points: 0,
+        note: '',
+        gates: [{ rank: 3, stat: 'charm', statRank: 3 }],
+      },
+    ]
+    s.days = {
+      '2026-12-10': { date: '2026-12-10', slots: { morning: 't1' }, completed: [] },
+    }
+    return s
+  }
+
+  it('fills only empty slots, never overwrites, and spreads stats', () => {
+    const s = base()
+    // Morning is taken by t1 (Guts). t6 is gate-blocked (Maya needs Charm
+    // 3, the user is Charm 1), t4 is done, t5 is a free action.
+    const res = fillMyDay(s, '2026-12-10', 'sunny')
+    expect(res.filled).toEqual(['afternoon', 'evening'])
+    expect(res.slots.morning).toBeUndefined()
+    expect(res.slots.afternoon).toBe('t2') // Knowledge — a stat today has not trained yet
+    expect(res.slots.evening).toBe('t3') // Proficiency — likewise, not Guts again
+  })
+
+  it('prefers dated tasks soonest', () => {
+    const s = base()
+    s.tasks.push(
+      { id: 't7', title: 'Essay', stats: ['charm'], difficulty: 'normal', done: false, date: '2026-12-09' },
+      { id: 't8', title: 'Later thing', stats: ['kindness'], difficulty: 'normal', done: false, date: '2026-12-15' },
+    )
+    const res = fillMyDay(s, '2026-12-10', 'sunny')
+    expect(res.slots.afternoon).toBe('t7') // yesterday's date beats everything
+    expect(res.slots.evening).toBe('t8') // next dated task, before the undated ones
+  })
+
+  it('skips outdoor tasks on a rainy day and gate-blocked Confidant tasks', () => {
+    const s = base()
+    const res = fillMyDay(s, '2026-12-10', 'rainy')
+    const filled = Object.values(res.slots)
+    expect(filled).not.toContain('t3') // outdoor, rained off
+    expect(filled).not.toContain('t6') // Maya is gate-blocked
+    expect(res.slots.afternoon).toBe('t2')
+    expect(res.filled).toEqual(['afternoon']) // nothing else fits
+  })
+
+  it('never slots a task already planned for tomorrow', () => {
+    const s = base()
+    s.days['2026-12-11'] = { date: '2026-12-11', slots: { evening: 't2' }, completed: [] }
+    const res = fillMyDay(s, '2026-12-10', 'sunny')
+    expect(Object.values(res.slots)).not.toContain('t2')
+    expect(res.slots.afternoon).toBe('t3')
+  })
+
+  it('returns nothing when every slot is full', () => {
+    const s = base()
+    s.days['2026-12-10'] = {
+      date: '2026-12-10',
+      slots: { morning: 't1', afternoon: 't2', evening: 't3' },
+      completed: [],
+    }
+    expect(fillMyDay(s, '2026-12-10', 'sunny')).toEqual({ slots: {}, filled: [] })
+  })
+})
+
+describe('batch 2: XP per day chart', () => {
+  it('adds task XP, downtime and target clears per day, with empty days at 0', () => {
+    const s = emptyState()
+    s.tasks = [
+      { id: 't1', title: 'Run', stats: ['guts'], difficulty: 'hard', done: true, doneDate: '2026-12-10' },
+      { id: 't2', title: 'Read', stats: ['knowledge'], difficulty: 'normal', done: true, doneDate: '2026-12-09' },
+    ]
+    s.days = {
+      '2026-12-10': { date: '2026-12-10', slots: {}, completed: ['t1'], weather: 'sunny' },
+      '2026-12-09': { date: '2026-12-09', slots: {}, completed: ['t2'], weather: 'rainy' },
+    }
+    s.downtime = [{ id: 'w1', title: 'Book', kind: 'book', stat: 'knowledge', done: true, doneDate: '2026-12-10' }]
+    s.targets = [
+      { id: 'g1', title: 'Goal', date: '2026-12-10', rewardStat: 'guts', status: 'cleared', clearedDate: '2026-12-10', createdAt: '' },
+    ]
+    const out = xpByDay(s, 3, '2026-12-10')
+    expect(out.map((d) => d.date)).toEqual(['2026-12-08', '2026-12-09', '2026-12-10'])
+    expect(out[0]).toEqual({ date: '2026-12-08', xp: 0, tasks: 0 })
+    expect(out[1]).toEqual({ date: '2026-12-09', xp: 1, tasks: 1 })
+    // 2026-12-10: hard task +2, downtime +1, target clear +3 = 6 XP, 2 tasks.
+    expect(out[2]).toEqual({ date: '2026-12-10', xp: 6, tasks: 2 })
+  })
+})
+
+describe('batch 2: undo for deletes', () => {
+  const base = (): AppState => {
+    const s = emptyState()
+    s.tasks = [
+      { id: 't1', title: 'Run', stats: ['guts'], difficulty: 'normal', slot: 'morning', done: true, doneDate: '2026-12-10', confidantId: 'c1' },
+      { id: 't2', title: 'Read', stats: ['knowledge'], difficulty: 'normal', done: false },
+    ]
+    s.days = {
+      '2026-12-10': { date: '2026-12-10', slots: { morning: 't1' }, completed: ['t1'] },
+    }
+    s.confidants = [{ id: 'c1', name: 'Maya', arcana: 'Lovers', colour: '#ff4fa3', rank: 2, points: 1, note: '' }]
+    s.deadlines = [{ id: 'd1', title: 'Exam', date: '2026-12-20' }]
+    s.targets = [{ id: 'g1', title: 'Goal', date: '2026-12-20', rewardStat: 'guts', status: 'active', createdAt: '' }]
+    s.targetSteps = [{ id: 's1', targetId: 'g1', title: 'Step', done: false }]
+    return s
+  }
+
+  it('restores a deleted task with its slot and completion refs', () => {
+    const s = base()
+    const capture = captureTaskDelete(s, 't1')!
+    const deleted = deleteTaskFromState(s, 't1')
+    expect(deleted.days['2026-12-10'].slots.morning).toBeUndefined()
+    const restored = restoreTaskFromState(deleted, capture)
+    expect(restored.tasks.map((t) => t.id)).toEqual(['t1', 't2'])
+    expect(restored.days['2026-12-10'].slots.morning).toBe('t1')
+    expect(restored.days['2026-12-10'].completed).toContain('t1')
+  })
+
+  it('does not clobber a slot that filled up while the undo toast was showing', () => {
+    const s = base()
+    const capture = captureTaskDelete(s, 't1')!
+    const deleted = deleteTaskFromState(s, 't1')
+    const refilled: AppState = {
+      ...deleted,
+      days: {
+        ...deleted.days,
+        '2026-12-10': { ...deleted.days['2026-12-10'], slots: { morning: 't2' } },
+      },
+    }
+    const restored = restoreTaskFromState(refilled, capture)
+    expect(restored.tasks.map((t) => t.id)).toContain('t1')
+    expect(restored.days['2026-12-10'].slots.morning).toBe('t2') // t2 keeps the slot
+  })
+
+  it('restores a Confidant and re-tags their tasks', () => {
+    const s = base()
+    const capture = captureConfidantDelete(s, 'c1')!
+    const deleted = deleteConfidantFromState(s, 'c1')
+    expect(deleted.tasks.find((t) => t.id === 't1')?.confidantId).toBeUndefined()
+    const restored = restoreConfidantFromState(deleted, capture)
+    expect(restored.confidants).toHaveLength(1)
+    expect(restored.tasks.find((t) => t.id === 't1')?.confidantId).toBe('c1')
+  })
+
+  it('restores a target with its steps, and a deadline sorted by date', () => {
+    const s = base()
+    const capture = captureTargetDelete(s, 'g1')!
+    const deleted = deleteTargetFromState(s, 'g1')
+    expect(deleted.targetSteps).toHaveLength(0)
+    const restored = restoreTargetFromState(deleted, capture)
+    expect(restored.targets).toHaveLength(1)
+    expect(restored.targetSteps).toHaveLength(1)
+    const noDeadline = deleteDeadlineFromState(s, 'd1')
+    const withLate = { ...noDeadline, deadlines: [{ id: 'd2', title: 'Later', date: '2026-12-25' }] }
+    const restoredDl = restoreDeadlineFromState(withLate, { id: 'd1', title: 'Exam', date: '2026-12-20' })
+    expect(restoredDl.deadlines.map((d) => d.id)).toEqual(['d1', 'd2'])
   })
 })

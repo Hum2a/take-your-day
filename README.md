@@ -68,6 +68,11 @@ Second themes, battles/combat. Sign-in is email magic link, plus optional Google
 - **All-Out Attack (Today)** — clear all three slots in a day and you get a big end-of-day results screen with what you did, the XP earned and any yen. A celebration, not a mechanic, shown once per day.
 - **Local spots (Mementos + add-task form)** — gym, library, café, park, home (plus your own spots). Tag a task with a spot, then tap a spot chip to filter the board to things you can do there.
 - **New Game+ (Stats)** — start a new season, explicitly and only when you choose: +5 XP head start to every stat that needs it (never a loss, capped at 15 XP), season counter goes up, nothing is reset.
+- **Settings (footer)** — one home for the controls that used to be scattered: sound on/off, theme label (Persona 5, with Persona 3 and 4 noted as planned), version, export/import, account state, and replaying the tour. It is a section, not an eighth tab — the tab bar stays at seven.
+- **Fill my day (Today)** — one tap slots open requests into today's empty slots: soonest planned date first, stats spread across the day, never overwriting a filled slot, never slotting a rain-blocked outdoor task, a task already planned for tomorrow, or one whose Confidant is gate-blocked.
+- **Last 14 days chart (Stats)** — a bar chart of XP earned per day, from the completion history (tasks, downtime, cleared targets). Empty bars are rest days, not failures; tap a bar for that day's total.
+- **Undo for deletes** — deleting a task, Confidant, deadline or Calling Card target shows a toast with an Undo button (5 seconds) that restores the item exactly as it was, including slot and completion references.
+- **Deadline countdown chips (Today)** — deadlines due within 3 days (and overdue ones) show as compact chips that jump to the deadline's day in the Calendar.
 
 ## Run it locally
 

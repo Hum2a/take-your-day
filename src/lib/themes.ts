@@ -38,6 +38,13 @@ export const CURRENT_THEME_ID: ThemeId = 'persona-5'
 
 export const CURRENT_THEME: Theme = THEMES[CURRENT_THEME_ID]
 
+/** Themes planned after Persona 5 — shown in Settings so the plan is
+ *  visible, but not selectable yet. */
+export const PLANNED_THEMES: { id: string; label: string; blurb: string }[] = [
+  { id: 'persona-3', label: 'Persona 3 theme', blurb: 'Deep blue, moon, that clean melancholic P3 look.' },
+  { id: 'persona-4', label: 'Persona 4 theme', blurb: 'Yellow, TV static, small-town pop P4 look.' },
+]
+
 /** App version. Keep in sync with `version` in package.json.
  *  0.0.1 while the app is still being built; 0.1.0 once the decided
  *  feature set is complete; semver after that (patch for fixes, minor

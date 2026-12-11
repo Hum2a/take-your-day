@@ -1090,3 +1090,56 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 /* Overlays: a visible focus ring for keyboard users. */
 .overlay .btn-primary:focus-visible,
 .overlay .btn-ghost:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* ---- Batch 2: Settings, Fill my day, XP chart, deadline chips, undo toasts ---- */
+
+/* Settings: a full section, scrollable, left-aligned. */
+.settings-card { text-align: left; max-height: 85dvh; overflow-y: auto; }
+.settings-card h2 { margin-bottom: 0.25rem; }
+.settings-card h3 { margin-top: 1rem; }
+.settings-card p { margin: 0.4rem 0; }
+.settings-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.settings-btn {
+  background: transparent; border: none; text-decoration: underline;
+  color: var(--muted); min-height: 44px; cursor: pointer; font: inherit;
+}
+
+/* Fill my day button on Today. */
+.fill-day-btn { margin: 0.5rem 0 0; }
+
+/* Deadline countdown chips on Today. */
+.deadline-chips { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.5rem 0; }
+.deadline-chip {
+  background: var(--black); color: #fff; border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--red); padding: 0.55rem 0.7rem; text-align: left;
+  font-weight: 700; font-size: 0.95rem; min-height: 44px; cursor: pointer;
+  transform: skewX(-2deg); font-family: inherit;
+}
+.deadline-chip.overdue { border-color: var(--red); box-shadow: 3px 3px 0 var(--red-dark); }
+
+/* Last-14-days XP chart on Stats. */
+.xp-chart {
+  display: flex; gap: 3px; height: 132px; padding: 0.5rem;
+  background: var(--card); border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 rgba(13, 13, 15, 0.9);
+}
+.chart-col {
+  flex: 1; min-width: 0; background: transparent; border: none; padding: 0;
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
+  min-height: 44px; cursor: pointer; font-family: inherit;
+}
+.chart-xp { font-size: 0.7rem; font-weight: 700; text-align: center; min-height: 0.9rem; color: var(--ink); }
+.chart-bar { background: var(--red); border: 2px solid var(--ink); border-bottom: none; width: 100%; }
+.chart-bar.empty { background: transparent; border: 2px dashed var(--line); border-bottom: none; }
+.chart-day { font-size: 0.65rem; color: var(--muted); text-align: center; padding-top: 2px; }
+.chart-col.selected .chart-bar { outline: 3px solid var(--gold); outline-offset: 1px; }
+.chart-detail { font-weight: 700; margin: 0.5rem 0 0; }
+
+/* Toasts with an action (Undo): the toast itself becomes interactive. */
+.toast.has-action { pointer-events: auto; }
+.toast-msg { flex: 1; }
+.toast-action {
+  margin-left: auto; background: var(--gold); color: var(--ink);
+  border: 2px solid var(--ink); font-weight: 900; text-transform: uppercase;
+  padding: 0.3rem 0.7rem; min-height: 44px; cursor: pointer; font-family: inherit;
+}
