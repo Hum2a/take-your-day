@@ -83,16 +83,39 @@ describe('applyMigrations', () => {
   })
 })
 
+function migrationSource(name: string): string {
+  return readFileSync(new URL(`./db/migrations/${name}`, import.meta.url), 'utf8')
+}
+
 describe('migration files', () => {
-  it('keeps 0002 and 0003 safe to apply after 0001', () => {
+  const ordered = ['0001_init.sql', '0002_v1.sql', '0003_later.sql', '0004_auth.sql', '0005_reminders.sql']
+
+  it('keeps 0002, 0003, and 0004 idempotent', () => {
     for (const name of ['0002_v1.sql', '0003_later.sql', '0004_auth.sql']) {
-      const source = readFileSync(new URL(`./db/migrations/${name}`, import.meta.url), 'utf8')
-      const statements = splitSql(source)
+      const statements = splitSql(migrationSource(name))
       expect(statements.length).toBeGreaterThan(0)
       for (const statement of statements) {
         expect(statement).toMatch(/IF NOT EXISTS/i)
         expect(statement).not.toMatch(/\bDROP\b/i)
       }
     }
+  })
+
+  it('runs 0005 after 0004 has created the user table', () => {
+    expect([...ordered].sort()).toEqual(ordered)
+    const auth = migrationSource('0004_auth.sql')
+    const reminders = migrationSource('0005_reminders.sql')
+    expect(auth).toMatch(/CREATE TABLE IF NOT EXISTS "user"/)
+    expect(reminders).toMatch(/REFERENCES "user"\(id\)/)
+    expect(ordered.indexOf('0004_auth.sql')).toBeLessThan(ordered.indexOf('0005_reminders.sql'))
+    const statements = splitSql(reminders)
+    expect(statements.length).toBeGreaterThan(0)
+    for (const statement of statements) {
+      expect(statement).toMatch(/IF NOT EXISTS/i)
+      expect(statement).not.toMatch(/\bDROP\b/i)
+    }
+    expect(reminders).toMatch(/notification_settings_morning_chk/)
+    expect(reminders).toMatch(/notification_settings_evening_chk/)
+    expect(reminders).toMatch(/\^\(\[01\]\[0-9\]\|2\[0-3\]\):\[0-5\]\[0-9\]\$/)
   })
 })

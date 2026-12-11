@@ -82,6 +82,10 @@ Today slots, Mementos board, the five stats with a rank-up screen, Confidants, C
 
 Weather and deadlines, Tomorrow planner (tonight, plan tomorrow's three slots from open requests), free actions, stat gates, the rank-up unlock copy, Confidant abilities and Arcana affinity, Calling Card targets, Mementos depths, Velvet Room (tips and fusing two open requests into one daily routine), Downtime.
 
+### Reminders (API only)
+
+Per task and per deadline, a reminder can be `off` (the default), `morning-of`, or `night-before`. A master switch `emailEnabled` also defaults to off. The cron emails an item only when that switch is on and the item is opted in. `POST /api/reminders/test` can still email the signed-in account address about one of that user's own items while either switch is off. It does not use a notification-address override. The picker is not in the app yet. The contract for it is in `AGENTS.md`.
+
 ### Later tier (on main, on top of v1)
 
 Part-time jobs and a yen balance, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
@@ -103,7 +107,7 @@ Normalized SQL tables (`tasks`, `confidants`, `day_logs`, `deadlines`, `targets`
 
 ## Out of scope unless Humza asks
 
-Do not add a new system because it would be "more Persona". That includes auth, combat, a shop, push notifications, a second theme, social or chat features, and switching persistence off the `AppState` JSON. Ask first.
+Do not add a new system because it would be "more Persona". That includes a second login, combat, a shop, push notifications, a second theme, social or chat features, and switching persistence off the `AppState` JSON. Ask first. Email reminders are the API above, not push notifications.
 
 ## Inferred — do not build on these as if they were the plan
 

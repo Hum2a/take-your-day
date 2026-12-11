@@ -12,7 +12,7 @@ Cursor project rules in [`.cursor/rules/`](.cursor/rules/) are the working agree
 
 ## What is already wired
 
-- `GET /api/health`, `GET /api/state`, `PUT /api/state` keep the same JSON shape the frontend already uses.
+- `GET /api/health`, `GET /api/state`, `PUT /api/state` keep the same JSON shape the frontend already uses. Reminder routes are separate and documented under **Reminders**.
 - `/api/state` requires a Better Auth session. The row key is `session.user.id`. The legacy placeholder `00000000-0000-0000-0000-000000000001` is not a session id. Do not add a second auth system.
 - The API reads `c.env.DATABASE_URL` only. It does not read `process.env`. On Workers the secret is the binding.
 - With no binding, the API uses the in-memory stub and health reports `database: "local-memory-stub"`. Local `npm run dev:api` works without Neon.
@@ -68,11 +68,11 @@ npm run deploy       # build, then Worker
 
 ## Migrations
 
-Add `server/src/db/migrations/0005_short_name.sql` (next number, lowercase words, `.sql`). `0004_auth.sql` already exists. Files run in filename order. Don't edit one that `schema_migrations` already records.
+Add `server/src/db/migrations/0006_short_name.sql` (next number, lowercase words, `.sql`). `0004_auth.sql` and `0005_reminders.sql` already exist. Files run in filename order. Don't edit one that `schema_migrations` already records.
 
 `npm run db:migrate` creates `schema_migrations` (`filename` primary key, `applied_at`) and applies only files that are not recorded. Each file and its insert run in one transaction. Logs are `applied <file>` or `skipped <file>`. It never prints `DATABASE_URL`.
 
-`0001_init.sql` is already on the live database and is safe to run again (`IF NOT EXISTS`). The first tracked run records it, then applies `0002_v1.sql` and `0003_later.sql`, which only add columns and tables with `IF NOT EXISTS`. `0004_auth.sql` adds Better Auth tables the same way. Migrate picks it up by filename. Do not rewrite `migrate.yml`.
+`0001_init.sql` is already on the live database and is safe to run again (`IF NOT EXISTS`). The first tracked run records it, then applies `0002_v1.sql` and `0003_later.sql`, which only add columns and tables with `IF NOT EXISTS`. `0004_auth.sql` adds Better Auth tables the same way. `0005_reminders.sql` adds `notification_settings`, `item_reminders`, and `sent_reminders` the same way. Migrate picks new files up by filename. Do not rewrite `migrate.yml`.
 
 ## Auth
 
@@ -80,11 +80,141 @@ Sign-in is Better Auth (`server/src/auth.ts`) on the Worker. Email magic link go
 
 A person gets an account by opening the app and requesting a magic link, or by Google when that is configured. The first successful sign-in creates the `"user"` row.
 
-**`user.id` for a later reminders PR:** table `"user"`, column `id`, PostgreSQL `text` primary key. Better Auth generates that string. It is not a uuid. `user_state.user_id` stores the same text. There is no foreign key from `user_state` to `"user"`, so the legacy row can exist before any account. A later `notification_settings.user_id` should be `text` referencing `"user"(id)`.
+**`user.id`:** table `"user"`, column `id`, PostgreSQL `text` primary key. Better Auth generates that string. It is not a uuid. `user_state.user_id` stores the same text. There is no foreign key from `user_state` to `"user"`, so the legacy row can exist before any account. `notification_settings.user_id`, `item_reminders.user_id`, and `sent_reminders.user_id` are that same `text` id and reference `"user"(id)`.
 
 **Legacy row:** `user_state.user_id = 00000000-0000-0000-0000-000000000001` is Humza's pre-auth data. Nobody can read it through `/api/state` until it is claimed. On sign-in, if the session email matches `OWNER_EMAIL` (trim, lowercase) and that user has no `user_state` row yet, one `UPDATE` moves the legacy row to the new `user.id`. A later sign-in does not move it again. A different email never receives it. If that user already has a row, the legacy row stays unreadable.
 
 Google redirect URI, when `BETTER_AUTH_URL` is the custom domain: `https://take-your-day.humza.website/api/auth/callback/google`. JavaScript origin: `https://take-your-day.humza.website`. Resend from-address must be on `humza.website`.
+
+## Reminders (API contract for Turtwig)
+
+No picker UI in this change. Call these routes with the session cookie (`credentials: 'include'`). Every authenticated route uses `session.user.id` only. A body or query user id is ignored. Responses are JSON unless the unsubscribe link says otherwise.
+
+`emailEnabled` defaults to **false**. Each item defaults to `off` when it has no `item_reminders` row. Both have to be on before the cron sends. Defaulting the master switch to true would email the user as soon as they opted in the first item. The default false is the consent for the mailbox. Items stay off for existing saves.
+
+The choice is **not** a field on `Task` or `Deadline`. `PUT /api/state` replaces the JSON blob and must not be required to round-trip reminder settings. Titles, stats, Confidants, Calling Card targets, and due dates are read from that user's `user_state.state` when a reminder is sent.
+
+### Due day
+
+- **Deadline:** `deadline.date` when it matches `YYYY-MM-DD`. Otherwise the item has no due day.
+- **Task:** the earliest key in `state.days` that is on or after the user's local today and whose `slots` values include the task id. That slot day wins over `task.date`, because creating a task stamps `task.date` with that day while Tomorrow's planner only writes a future slot. If the task is in no slot, `task.date` is the due day. If it has slot days and all of them are before today, there is no due day (`task.date` is not used). A task with `done: true` is not emailed.
+
+`morning-of` sends when the user's local date is the due day and the local time is at or after `morningTime` (default `08:00`). It does not send on a later local date. `night-before` sends when the local date is the day before the due day and the local time is at or after `eveningTime` (default `20:00`). It does not send once the due day has started. One email per item per kind per due day.
+
+Timezone is the saved IANA name. The client should send `Intl.DateTimeFormat().resolvedOptions().timeZone` on the first settings save. If it was never saved, the cron uses `Europe/London` only when the account email matches `OWNER_EMAIL`. Every other user is skipped until they save a timezone. The list endpoint uses that same effective zone, or UTC if there is no effective zone, only to choose which slot day is "today or later".
+
+### `GET /api/notification-settings`
+
+`401` `{ "error": "unauthorized" }` with no session.
+
+```json
+{
+  "emailEnabled": false,
+  "email": null,
+  "accountEmail": "you@example.com",
+  "timezone": null,
+  "effectiveTimezone": null,
+  "morningTime": "08:00",
+  "eveningTime": "20:00"
+}
+```
+
+`email: null` means send to `accountEmail`. `timezone: null` means the user has not saved one. `effectiveTimezone` is the zone the cron will use: the saved `timezone` when it is set, otherwise `Europe/London` for the owner, otherwise null.
+
+### `PUT /api/notification-settings`
+
+Partial JSON. Omitted fields stay as they are. `email: null` or `""` clears the override. `timezone: null` or `""` clears the saved zone.
+
+```json
+{
+  "emailEnabled": true,
+  "email": null,
+  "timezone": "America/New_York",
+  "morningTime": "08:00",
+  "eveningTime": "20:00"
+}
+```
+
+`200` is the same shape as GET. `400` `{ "error": "invalid notification settings" }` for a bad email, a timezone `Intl` does not accept, or a time that is not `HH:MM` (00:00–23:59). `503` `{ "error": "database unreachable" }`.
+
+### `GET /api/reminders`
+
+Every task and deadline in the signed-in user's state. No session: `401`.
+
+```json
+{
+  "items": [
+    {
+      "kind": "task",
+      "id": "task-id",
+      "title": "Read 20 pages",
+      "dueDate": "2026-12-12",
+      "reminder": "off",
+      "done": false
+    },
+    {
+      "kind": "deadline",
+      "id": "deadline-id",
+      "title": "Exam",
+      "dueDate": "2026-12-20",
+      "reminder": "night-before",
+      "done": false
+    }
+  ]
+}
+```
+
+`reminder` is `off`, `morning-of`, or `night-before`. `dueDate` is null when the due-day rules above find nothing.
+
+### `PUT /api/reminders/:kind/:id`
+
+`kind` is `task` or `deadline`. `id` is that item's id in the signed-in user's state. Another user's id, or an id this user does not have, is `404` `{ "error": "item not found" }`. It does not read or change the other user's row.
+
+```json
+{ "reminder": "morning-of" }
+```
+
+`200`:
+
+```json
+{ "kind": "task", "id": "task-id", "reminder": "morning-of" }
+```
+
+`400` `{ "error": "invalid reminder" }` when `kind` or `reminder` is not one of the values above.
+
+### `POST /api/reminders/test`
+
+Sends one reminder email to the signed-in account address (`accountEmail`). A saved notification `email` override is ignored here, and a `to` field in the body is ignored, so this route cannot mail a third party. The cron still uses the override when it is set. The item must belong to that user. `emailEnabled` is not required, so the copy can be checked before the master switch is on. This does not insert `sent_reminders`, so the real cron can still send that item later. Rate limit: one accepted send per user per 60 seconds (`last_test_at` on `notification_settings`).
+
+```json
+{ "kind": "task", "id": "task-id" }
+```
+
+`200` `{ "ok": true }`. `400` `{ "error": "invalid reminder" }` when `kind` or `id` is missing or not one of the values above. `400` `{ "error": "invalid notification settings" }` when the account email is not a usable address. `404` `{ "error": "item not found" }`. `429` `{ "error": "try again in a minute" }`. `503` `{ "error": "email is not configured" }` when `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing — the handler returns before any send. `503` `{ "error": "database unreachable" }` when the state or settings read fails. `502` `{ "error": "email failed" }`.
+
+The message says `You asked to be reminded about …`, names the day, and says what it is for (stat labels, `Confidant` plus the person's name, `Calling Card` plus the target title, or `Deadline` plus the deadline note). It links to the app origin (`BETTER_AUTH_URL`) and links to a confirmation page that can turn that one reminder off. A test send's subject starts with `Test reminder:`. This route does not require `emailEnabled` or an opted-in item. The cron does.
+
+### `GET /api/reminders/unsubscribe?token=`
+
+No session. HTML, not JSON. `200` shows a confirmation page and does not change the reminder. Mail scanners that only follow the link leave the item as it was. `400` for a bad token. `503` when `BETTER_AUTH_SECRET` is missing.
+
+### `POST /api/reminders/unsubscribe`
+
+No session. The confirmation page posts `application/x-www-form-urlencoded` with `token`. `200` sets that one item's reminder to `off` and says so. `400` for a bad token. `503` when `BETTER_AUTH_SECRET` is missing or the database write fails.
+
+The token is `base64url(JSON { "u", "k", "i" })` + `.` + `base64url(HMAC-SHA256(BETTER_AUTH_SECRET, that string))`. `u` is the user id, `k` is `task` or `deadline`, `i` is the item id. It cannot turn a reminder on, and it cannot change a second item. Do not log the token.
+
+### Cron
+
+`wrangler.worker.toml` has `crons = ["*/15 * * * *"]` on `take-your-day-api`. The `scheduled` handler calls `runScheduledReminders`. If `RESEND_API_KEY` or `BETTER_AUTH_SECRET` is missing it logs `{ "reminder": "skipped", "reason": "email not configured" }` and does not call Resend. Otherwise it loads users with `email_enabled` and a non-off item reminder, one `user_state.state` per user. Due dates live in that JSON, so the window filter runs after the load. The 8-user cap applies only to users who already have a reminder inside the send window. A user with nothing to send does not take a slot. Each tick starts at most 12 sends, taken round-robin across those users so one person does not use the whole budget. Anyone left stays eligible on a later quarter-hour while their send window is still open. Past that window the item is missed and is not sent. The 15-minute slot changes who is first. The caps are a budget for the Workers Free cron (10 ms of CPU, 50 subrequests; network waits are not CPU). They have not been measured on an isolate. `sent_reminders` reads for the tick are limited to due dates within two days of the UTC date. For each due item in that batch:
+
+1. `INSERT` into `sent_reminders` with status `claimed` and `ON CONFLICT (user_id, item_kind, item_id, reminder_kind, due_date) DO NOTHING RETURNING user_id`.
+2. Send only when the insert returned a row.
+3. Set status to `sent` or `failed`. A `failed` row is not retried, so a Resend timeout cannot send a second copy on the next quarter-hour. One item's failure does not stop the others.
+
+Logs are ids and `sent`, `failed`, `skipped`, or `error`. They do not include the email address, the body, or any secret.
+
+`POST /api/reminders/test` and the cron both use `server/src/email.ts` (`sendResendEmail`) and `AUTH_EMAIL_FROM` (`Take Your Day <reminders@humza.website>`). Deploy already runs `wrangler secret put RESEND_API_KEY`. No new secret.
 
 GitHub: Actions → **Migrate** → **Run workflow** (dispatch-only, concurrency group `db-migrate`, Node 22, `DATABASE_URL` secret). Locally: `npm run db:migrate` with `DATABASE_URL` in the environment or gitignored `.env`. Do not run it against a database you were not given. `npm run db:push` is still the drizzle-kit schema push.
 
@@ -94,7 +224,7 @@ GitHub: Actions → **Migrate** → **Run workflow** (dispatch-only, concurrency
 npm ci
 npm run typecheck   # app project plus server/tsconfig.json
 npm run build
-npm run test        # XP maths, API stub, API neon (db layer mocked), PWA shell
+npm run test        # XP maths, API stub, API neon (db layer mocked), reminders, PWA shell
 ```
 
 Node 22+ is enough. Do not force-push or rebase published branches.

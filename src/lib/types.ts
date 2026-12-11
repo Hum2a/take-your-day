@@ -54,6 +54,13 @@ export const STAT_UNLOCKS: Record<StatKey, Record<number, string>> = {
   },
 }
 
+/** Per-item email reminder. Stored in `item_reminders`, not on AppState.
+ *  Absent means off. Nothing is opted in by default. */
+export type ReminderSetting = 'off' | 'morning-of' | 'night-before'
+
+/** Which AppState list an item reminder points at. */
+export type ReminderItemKind = 'task' | 'deadline'
+
 export type Slot = 'morning' | 'afternoon' | 'evening'
 export const SLOTS: { key: Slot; label: string }[] = [
   { key: 'morning', label: 'Morning' },

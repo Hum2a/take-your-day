@@ -8,15 +8,17 @@
 // `tasks`, `confidants`, `day_logs`, and the later tables are the queryable
 // shape for later features; the API does not write them yet. Their user_id
 // columns are the same text id when something does write them.
+// Reminders are the exception: `notification_settings`, `item_reminders`,
+// and `sent_reminders` are written by the API and the cron. Item titles
+// and due dates still come from `user_state.state`, not from those tables.
 
-import { boolean, index, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 /**
  * Better Auth `user` table. The primary key column is `id`, type `text`.
  * Better Auth generates the value (a random string). It is not a Postgres
  * `uuid` and not `gen_random_uuid()`. `user_state.user_id` stores this
- * string. A later `notification_settings` table should key off this `text`
- * id, not a uuid cast.
+ * string. `notification_settings.user_id` is this same text id.
  */
 export const authUser = pgTable('user', {
   id: text('id').primaryKey(),
@@ -212,6 +214,57 @@ export const events = pgTable('events', {
   note: text('note'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })
+
+/** Per-user email reminder master switch. `user_id` is `"user".id` (text). */
+export const notificationSettings = pgTable('notification_settings', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => authUser.id, { onDelete: 'cascade' }),
+  emailEnabled: boolean('email_enabled').notNull().default(false),
+  email: text('email'),
+  timezone: text('timezone'),
+  morningTime: text('morning_time').notNull().default('08:00'),
+  eveningTime: text('evening_time').notNull().default('20:00'),
+  lastTestAt: timestamp('last_test_at', { withTimezone: true, mode: 'date' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+/** One reminder choice per task or deadline. The item itself stays in AppState JSON. */
+export const itemReminders = pgTable(
+  'item_reminders',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => authUser.id, { onDelete: 'cascade' }),
+    itemKind: text('item_kind').notNull(),
+    itemId: text('item_id').notNull(),
+    reminder: text('reminder').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.itemKind, table.itemId] })],
+)
+
+/** Claimed before send. The primary key is the idempotency key. */
+export const sentReminders = pgTable(
+  'sent_reminders',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => authUser.id, { onDelete: 'cascade' }),
+    itemKind: text('item_kind').notNull(),
+    itemId: text('item_id').notNull(),
+    reminderKind: text('reminder_kind').notNull(),
+    dueDate: text('due_date').notNull(),
+    status: text('status').notNull(),
+    claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.userId, table.itemKind, table.itemId, table.reminderKind, table.dueDate],
+    }),
+  ],
+)
 
 /** Later tier: real local spots (gym, library, café, park, home, …). */
 export const locations = pgTable('locations', {

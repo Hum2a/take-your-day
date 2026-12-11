@@ -8,11 +8,20 @@ alwaysApply: false
 
 ## Routes
 
-`server/src/app.ts` exposes only the routes below. `server/src/index.ts` re-exports that app as the Worker default and must not add named exports (workerd treats those as handlers):
+`server/src/app.ts` exposes only the routes below. `server/src/index.ts` exports a default object with `fetch` (the Hono app) and `scheduled` (reminder delivery). It must not add named exports (workerd treats those as handlers):
 
 - `GET /api/health`
+- `GET /api/auth/config`
+- `GET` and `POST /api/auth/*` (Better Auth)
 - `GET /api/state`
 - `PUT /api/state`
+- `GET /api/notification-settings`
+- `PUT /api/notification-settings`
+- `GET /api/reminders`
+- `PUT /api/reminders/:kind/:id` (`kind` is `task` or `deadline`)
+- `POST /api/reminders/test`
+- `GET /api/reminders/unsubscribe?token=` (no session; HTML confirmation; does not write)
+- `POST /api/reminders/unsubscribe` (no session; form `token`; sets that one item to `off`)
 
 Health JSON uses `service: "take-your-day"`. `database` is `"neon"` only after `select 1` succeeds. With no `DATABASE_URL` binding it is `"local-memory-stub"` and `ok: true`. A configured database that fails the ping returns HTTP 503 and does not report `neon`.
 
@@ -32,7 +41,7 @@ Success from `PUT /api/state` is `{ ok: true, savedAt }`. Errors in use:
 - `404` `{ error: "no state saved yet" }`
 - `503` `{ error: "database unreachable" }` (health uses the longer body in `index.ts`)
 
-Keep those strings. `server/src/index.test.ts` covers the stub, the Neon path with the db layer mocked, and CORS. Extend that file when you change a route.
+Keep those strings. `server/src/index.test.ts` covers the stub, the Neon path with the db layer mocked, and CORS. Reminder routes and the cron are covered in `server/src/reminders.test.ts`. Extend those files when you change a route.
 
 ## Validation
 
@@ -42,16 +51,16 @@ Keep those strings. `server/src/index.test.ts` covers the stub, the Neon path wi
 
 ## Schema changes
 
-Migrations that already exist: `server/src/db/migrations/0001_init.sql`, `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`. Do not edit them. Add the next numbered file, `0005_something.sql`, with `IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS` so `npm run db:migrate` can run it twice. `scripts/db-migrate.mjs` applies every `*.sql` file in that directory in filename order.
+Migrations that already exist: `server/src/db/migrations/0001_init.sql`, `0002_v1.sql`, `0003_later.sql`, `0004_auth.sql`, `0005_reminders.sql`. Do not edit them. Add the next numbered file, `0006_something.sql`, with `IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS` so `npm run db:migrate` can run it twice. The migrate runner applies every `*.sql` file in that directory in filename order. `0005_reminders.sql` adds `notification_settings`, `item_reminders`, and `sent_reminders`. Migrate picks it up by filename. Do not rewrite `migrate.yml`.
 
 `drizzle.config.ts` writes kit output to the same directory. Do not run `npm run db:generate` and commit whatever it emits unless that file is the intentional next migration and you have read it. Prefer a hand-written numbered file, which is how `0002` and `0003` were added.
 
 `npm run db:push` is `drizzle-kit push`. Do not point it at a database you were not given.
 
-The API still persists the JSON blob. A new column in the normalized tables does nothing until some route writes it. Do not pretend otherwise in comments.
+The API still persists the whole day in the JSON blob. `tasks`, `confidants`, and the other normalized tables are not written. Reminder routes do write `notification_settings`, `item_reminders`, and `sent_reminders`. The reminder choice is not a field on `Task` or `Deadline`: a full `PUT /api/state` must not be able to wipe it. Titles and due dates are still read from that user's `user_state.state` at send time. See AGENTS.md for the request and response bodies.
 
 ## Session
 
-`/api/state` requires a Better Auth session and filters on `session.user.id`. Do not take a user id from the query string or body. `FIXED_USER_ID` (`00000000-0000-0000-0000-000000000001`) is the unread legacy row. Only the `OWNER_EMAIL` sign-in hook may re-key it, and only when that user has no row yet. `"user".id` is text, not uuid.
+`/api/state`, `/api/notification-settings`, `/api/reminders`, and `POST /api/reminders/test` require a Better Auth session and use `session.user.id`. Do not take a user id from the query string or body. `GET /api/reminders/unsubscribe` shows a confirmation page and does not write. `POST /api/reminders/unsubscribe` is the write: the HMAC token carries the user id, and the handler only sets that one item to `off`. `FIXED_USER_ID` (`00000000-0000-0000-0000-000000000001`) is the unread legacy row. Only the `OWNER_EMAIL` sign-in hook may re-key it, and only when that user has no row yet. `"user".id` is text, not uuid.
 
 CORS allows `https://take-your-day.pages.dev` and its subdomains, `https://take-your-day.humza.website`, `https://take-your-day-api.humzab.workers.dev`, and localhost (`isAllowedOrigin`), with `credentials: true`. Extra origins come from the `CORS_ORIGIN` binding, comma-separated. Methods include `GET`, `POST`, `PUT`, `OPTIONS`, `HEAD`. Do not set `origin: '*'`. Do not put secrets in `wrangler.worker.toml`. Public vars `AUTH_EMAIL_FROM` and `BETTER_AUTH_URL` live there.
