@@ -3,8 +3,9 @@
  * Pull curated Persona 5 art (licence key required), optimise to WebP for the
  * phone-first PWA, and regenerate the typed asset index used by the UI.
  *
- * Without P5_ASSETS_KEY the pull is skipped cleanly (exit 0) and the index is
- * written with null paths so the app keeps the original UI.
+ * Without P5_ASSETS_KEY the pull is skipped cleanly (exit 0), public/p5 is
+ * cleared, and the index is written with null paths so the app keeps the
+ * original UI (and a prior keyed build cannot leave stale files in dist/).
  *
  * Never prints the licence key.
  */
@@ -25,14 +26,22 @@ import { Readable } from 'node:stream'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
-import { MissingKeyError, authHeaders, fileUrl, find } from '@hum2a/persona5-assets'
+import {
+  MissingKeyError,
+  authHeaders,
+  fileUrl,
+  find,
+  manifestUrl,
+} from '@hum2a/persona5-assets'
 import { MAX_BYTES, SELECTION } from './p5-selection.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
+/** Only optimised WebPs belong under public/ (served by Vite / the Worker). */
 const PUBLIC_P5 = join(ROOT, 'public', 'p5')
-const RAW_DIR = join(PUBLIC_P5, 'raw')
 const OUT_DIR = join(PUBLIC_P5, 'opt')
+/** Raw downloads stay outside public/ so they are never copied into dist/. */
+const RAW_DIR = join(ROOT, 'node_modules', '.cache', 'p5-raw')
 const INDEX_OUT = join(ROOT, 'src', 'lib', 'p5AssetIndex.generated.ts')
 
 function loadKeyFromEnvLocal() {
@@ -91,10 +100,37 @@ function emptyPaths() {
   return Object.fromEntries(SELECTION.map((pick) => [pick.slot, null]))
 }
 
+function clearPublicP5() {
+  if (!existsSync(PUBLIC_P5)) return
+  rmSync(PUBLIC_P5, { recursive: true, force: true })
+}
+
+function clearOptDir() {
+  if (!existsSync(OUT_DIR)) return
+  for (const name of readdirSync(OUT_DIR)) {
+    if (name.endsWith('.webp')) rmSync(join(OUT_DIR, name), { force: true })
+  }
+}
+
 async function sha256File(file) {
   const hash = createHash('sha256')
   hash.update(readFileSync(file))
   return hash.digest('hex')
+}
+
+/**
+ * Probe the licence before trusting any on-disk cache. A revoked key must
+ * fail the build even when every raw file is already present.
+ */
+async function assertKeyAccepted() {
+  const headers = authHeaders()
+  const res = await fetch(manifestUrl(), { headers })
+  if (res.status === 401) {
+    const err = new Error('persona5-assets: the licence key was rejected (401).')
+    err.code = 'P5_BAD_KEY'
+    throw err
+  }
+  if (!res.ok) throw new Error(`persona5-assets: key probe HTTP ${res.status}`)
 }
 
 async function downloadEntry(entry, destFile) {
@@ -153,13 +189,6 @@ async function optimise(src, dest, maxEdge) {
     .toFile(dest)
 }
 
-function clearOptDir() {
-  if (!existsSync(OUT_DIR)) return
-  for (const name of readdirSync(OUT_DIR)) {
-    if (name.endsWith('.webp')) rmSync(join(OUT_DIR, name), { force: true })
-  }
-}
-
 function extOf(filename) {
   const i = filename.lastIndexOf('.')
   return i >= 0 ? filename.slice(i) : '.bin'
@@ -174,8 +203,22 @@ async function main() {
     console.log(
       'persona5-assets: P5_ASSETS_KEY not set — skipping official art pull (original UI).',
     )
+    clearPublicP5()
     writeIndex(paths)
     return
+  }
+
+  try {
+    await assertKeyAccepted()
+  } catch (err) {
+    if (err && (err.code === 'P5_BAD_KEY' || err instanceof MissingKeyError)) {
+      console.error('persona5-assets: licence key rejected or missing.')
+      clearPublicP5()
+      writeIndex(emptyPaths())
+      process.exitCode = err.code === 'P5_NO_KEY' ? 2 : 1
+      return
+    }
+    throw err
   }
 
   mkdirSync(RAW_DIR, { recursive: true })
@@ -217,6 +260,7 @@ async function main() {
     } catch (err) {
       if (err && (err.code === 'P5_BAD_KEY' || err instanceof MissingKeyError)) {
         console.error('persona5-assets: licence key rejected or missing.')
+        clearPublicP5()
         writeIndex(emptyPaths())
         process.exitCode = err.code === 'P5_NO_KEY' ? 2 : 1
         return
@@ -237,6 +281,7 @@ async function main() {
 
 main().catch((err) => {
   console.error('persona5-assets: unexpected failure:', err && err.message ? err.message : err)
+  clearPublicP5()
   writeIndex(emptyPaths())
   process.exitCode = 1
 })

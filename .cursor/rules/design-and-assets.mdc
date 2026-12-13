@@ -8,7 +8,7 @@ alwaysApply: false
 
 Visuals are original by default. Red, black, slanted panels, starbursts, condensed type. **Do not add Atlus rips, screenshots, UI kits, game fonts, or game music** to the repo. Persona is the reference for structure (slots, stats, Confidants), not a free source of files.
 
-**Licensed exception (build-time only):** with Humza's `P5_ASSETS_KEY`, `scripts/p5-assets.mjs` may pull curated official stills from `@hum2a/persona5-assets` into gitignored `public/p5/`. Never commit those files or the key. Use only real pulled files via `src/lib/p5Art.ts` — never redraw characters. Without the key the original UI must look and work as before. See `docs/ASSETS.md`.
+**Licensed exception (build/dev-time only):** with Humza's `P5_ASSETS_KEY`, `scripts/p5-assets.mjs` may pull curated official stills from `@hum2a/persona5-assets` into gitignored `public/p5/` (`predev` / `prebuild`). Never commit those files or the key. Use only real pulled files via `src/lib/p5Art.ts` — never redraw characters. Without the key the original UI must look and work as before. See `docs/ASSETS.md`.
 
 ## Tokens already in `src/index.css`
 

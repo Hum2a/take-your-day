@@ -1057,7 +1057,12 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 }
 
 /* Onboarding tour. */
-.onboarding-card { text-align: left; }
+.onboarding-card {
+  text-align: left;
+  /* Splash art can push the tour past a short phone viewport. */
+  max-height: calc(100dvh - 3rem);
+  overflow-y: auto;
+}
 .onboarding-kicker { font-size: 0.85rem; font-weight: 900; letter-spacing: 0.08em; color: var(--red); text-transform: uppercase; margin: 0; }
 .onboarding-title { font-size: 1.4rem; font-weight: 900; letter-spacing: 0.02em; margin: 0.25rem 0 0.5rem; }
 .onboarding-dots { display: flex; gap: 0.4rem; justify-content: center; margin: 0.75rem 0; }

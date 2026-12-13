@@ -18,7 +18,7 @@ export function P5ArtImage({
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const showArt = !!src && failedSrc !== src
 
-  if (!showArt) return children ? <>{children}</> : null
+  if (!showArt) return children != null ? <>{children}</> : null
 
   return (
     <img

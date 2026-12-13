@@ -8,18 +8,23 @@ package (code + manifest only on npm; files live behind a licence-gated Worker).
 
 1. Set `P5_ASSETS_KEY` (env, `.env`, or `.env.local` — never commit).
 2. `npm run assets` / `predev` / `prebuild` downloads a curated set into
-   gitignored `public/p5/`, resizes to WebP with `sharp`, and regenerates
+   a raw cache under `node_modules/.cache/p5-raw/` (never served),
+   resizes to WebP in gitignored `public/p5/opt/`, and regenerates
    `src/lib/p5AssetIndex.generated.ts`.
-3. Without the key the script exits 0 and every slot stays `null` — the
-   original UI is unchanged.
+3. Without the key the script exits 0, **deletes** `public/p5/`, and
+   every slot stays `null` — so a prior keyed build cannot leave stale
+   files in `dist/`.
 4. Art is shown only on the **Persona 5** theme (`src/lib/p5Art.ts`).
    Persona 3 / Persona 4 keep the original chrome.
 
-Deploy passes `secrets.P5_ASSETS_KEY` into the build step. The service
-worker (`take-your-day-v3`) never caches `/p5/`.
+Deploy passes `secrets.P5_ASSETS_KEY` into the build step. The optimised
+WebPs then ship with Humza’s personal Worker (same as any other static
+asset under `dist/`). The service worker (`take-your-day-v3`) never
+caches `/p5/`. Raw originals never enter `public/` or `dist/`.
 
 All artwork is (c) ATLUS / SEGA / P-Studio. Personal, non-commercial use
-only. Do not publish, redistribute, or commit the images.
+only. Do not commit the images or the licence key; do not redistribute
+the package files beyond this personal deployment.
 
 ## Slot → UI → asset
 

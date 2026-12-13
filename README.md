@@ -12,18 +12,10 @@ History: [`CHANGELOG.md`](CHANGELOG.md). Product summary: [`docs/PRODUCT.md`](do
 
 ## Screenshots
 
-Fallback UI (no `P5_ASSETS_KEY` — original chrome; this is how CI and forks look):
-
-<!-- Screenshots are captured in the PR artifacts when available. -->
-
-| | |
-| --- | --- |
-| Today / day loop | Confidants (Arcana watermark, no portraits) |
-| Velvet Room | Mementos depths + Calling Cards |
-| Rank-up celebration | Onboarding tour |
-
-With the licence key at build time, the Persona 5 theme gains official
-portraits and screen art — see [`docs/ASSETS.md`](docs/ASSETS.md).
+Fallback captures (no `P5_ASSETS_KEY`) live on the PR that wired the art
+pull — see https://github.com/Hum2a/take-your-day/pull/36. With the
+licence key at build time, the Persona 5 theme gains official portraits
+and screen art — mapping in [`docs/ASSETS.md`](docs/ASSETS.md).
 
 ## Features
 
