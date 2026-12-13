@@ -165,8 +165,9 @@ See [`docs/ASSETS.md`](docs/ASSETS.md) and the package
 
 ## Assets
 
-Licensed Persona 5 art is optional and licence-gated. Full slot → UI → manifest
-mapping lives in **[`docs/ASSETS.md`](docs/ASSETS.md)** (22 Arcana portraits,
+Licensed Persona 5 art is optional and licence-gated. Slot → UI mapping lives in
+**[`docs/ASSETS.md`](docs/ASSETS.md)**; full manifest IDs are in
+**[`scripts/p5-selection.mjs`](scripts/p5-selection.mjs)** (22 Arcana portraits,
 Velvet / Mementos backdrops, celebration stills).
 
 ```bash
@@ -246,7 +247,7 @@ Without `DATABASE_URL`, health reports `database: "local-memory-stub"`. Auth nee
 | `npm run test:watch` | Vitest watch |
 | `npm run typecheck` | App `tsc -b` + `server/tsconfig.json` |
 | `npm run lint` | oxlint |
-| `npm run build` | assets → typecheck → `vite build` → `dist/` |
+| `npm run build` | assets → `tsc -b` → `vite build` → `dist/` (app project; run `typecheck` for server too) |
 | `npm run preview` | Serve the production build locally |
 | `npm run db:migrate` | Apply new SQL under `server/src/db/migrations/` |
 | `npm run db:push` | drizzle-kit schema push |
@@ -369,7 +370,7 @@ Never commit `.env`, `.env.deploy`, `.dev.vars`, or anything under `public/p5/`.
 ## Phone / PWA
 
 - Portrait column: **max-width 430px**, centred on desktop; 44px+ targets; safe-area insets.
-- Manifest: standalone, portrait, Phantom Thieves icons + `og-image.png`.
+- Manifest: standalone, portrait, Phantom Thieves icons. Open Graph / Twitter metadata in `index.html` uses `og-image.png`.
 - SW `take-your-day-v3`: network-first navigations, cache-first `/assets/*`, never caches
   `/api/*` or `/p5/`. Registered in production builds only.
 - Install: Chrome → Add to Home screen / Install app.
