@@ -10,7 +10,10 @@ the story is those two days.
   pull at `predev` / `prebuild`, Deploy secret `P5_ASSETS_KEY`, Arcana
   portraits on Confidant cards, Velvet / Mementos backdrops, celebration
   and onboarding art on the Persona 5 theme. Missing key keeps the
-  original UI. Mapping: `docs/ASSETS.md`.
+  original UI. Mapping: `docs/ASSETS.md` (shipped on `main` via #36).
+- Docs polish: README hero + shields.io badges, mermaid architecture,
+  scripts/testing tables, assets section, related projects; stale notes
+  fixed in `docs/PRODUCT.md` and `docs/ASSETS.md`.
 
 ## [1.0.0] — 2026-12-11
 

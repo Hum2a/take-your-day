@@ -2,7 +2,11 @@
 
 Optional official artwork from Humza's privately licensed
 [`@hum2a/persona5-assets`](https://www.npmjs.com/package/@hum2a/persona5-assets)
-package (code + manifest only on npm; files live behind a licence-gated Worker).
+package (code + manifest only on npm; files live behind a licence-gated Worker at
+[p5.humza.website](https://p5.humza.website)).
+
+> **Hard rules:** never commit images, models, zips, or the licence key.
+> Never print `P5_ASSETS_KEY`. Without the key the app stays art-free.
 
 ## How it works
 
@@ -25,6 +29,16 @@ caches `/p5/`. Raw originals never enter `public/` or `dist/`.
 All artwork is (c) ATLUS / SEGA / P-Studio. Personal, non-commercial use
 only. Do not commit the images or the licence key; do not redistribute
 the package files beyond this personal deployment.
+
+## Counts
+
+| Group | Slots | UI |
+| --- | ---: | --- |
+| Arcana portraits | 22 | Confidant cards + bond rank-up |
+| Velvet | 2 | Aquarium backdrop + Justine attendant |
+| Mementos | 1 | Tab backdrop + floor-clear banner |
+| Celebrations | 5 | Rank-up, All-Out Attack, Calling Card clear, onboarding, empty mark |
+| **Total** | **30** | Curated in `scripts/p5-selection.mjs` |
 
 ## Slot → UI → asset
 
@@ -63,3 +77,13 @@ the package files beyond this personal deployment.
 
 Full ids live in `scripts/p5-selection.mjs`. Unknown Arcana (free text) get
 no portrait and keep the typographic Arcana watermark.
+
+## Code map
+
+| File | Role |
+| --- | --- |
+| `scripts/p5-selection.mjs` | Curated 30-asset selection |
+| `scripts/p5-assets.mjs` | Download, resize, index generation |
+| `src/lib/p5Art.ts` | Resolve slots (Persona 5 theme only) |
+| `src/lib/p5AssetIndex.generated.ts` | Regenerated paths / nulls |
+| `src/components/P5Art.tsx` | Image / backdrop with original-UI fallback |
