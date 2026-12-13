@@ -6,7 +6,7 @@ Nothing below is a new feature. Sections marked **Inferred** are readings of the
 
 ## What it is
 
-A portrait-first mobile PWA. A Persona-inspired habit tracker: your real life, run like a Persona day. The UI is original (red/black, slanted panels, starbursts). No Atlus assets, audio, or ripped images.
+A portrait-first mobile PWA. A Persona-inspired habit tracker: your real life, run like a Persona day. The UI chrome is original (red/black, slanted panels, starbursts; plus Persona 3 / 4 themes). Sounds and music are original. Optional licensed Persona 5 stills may be pulled at build/dev with `P5_ASSETS_KEY` for Humza's personal Worker only — never committed; without the key the original UI stays. Mapping: [`docs/ASSETS.md`](ASSETS.md).
 
 Tabs in the app: **Today**, **Mementos**, **Stats**, **Confidants**, **Calendar**, **Velvet**, **Hideout**.
 
@@ -89,13 +89,13 @@ Today slots, Mementos board, the five stats with a rank-up screen, Confidants, C
 
 Weather and deadlines, Tomorrow planner (tonight, plan tomorrow's three slots from open requests), free actions, stat gates, the rank-up unlock copy, Confidant abilities and Arcana affinity, Calling Card targets, Mementos depths, Velvet Room (tips and fusing two open requests into one daily routine), Downtime.
 
-### Reminders (API only)
+### Reminders (API + picker UI)
 
-Per task and per deadline, a reminder can be `off` (the default), `morning-of`, or `night-before`. A master switch `emailEnabled` also defaults to off. The cron emails an item only when that switch is on and the item is opted in. `POST /api/reminders/test` can still email the signed-in account address about one of that user's own items while either switch is off. It does not use a notification-address override. The picker is not in the app yet. The contract for it is in `AGENTS.md`.
+Per task and per deadline, a reminder can be `off` (the default), `morning-of`, or `night-before`. A master switch `emailEnabled` also defaults to off. The cron emails an item only when that switch is on and the item is opted in. `POST /api/reminders/test` can still email the signed-in account address about one of that user's own items while either switch is off. It does not use a notification-address override. The picker lives on task/deadline cards and in **Settings → Reminders**. The HTTP contract is in `AGENTS.md`.
 
 ### Later tier (on main, on top of v1)
 
-Adult-life framing (life stage, workdays, adult-admin templates, 9–5 Work presentation), part-time and full-time jobs with presets, per-currency pay balances and annual-leave/half-day exceptions, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+.
+Adult-life framing (life stage, workdays, adult-admin templates, 9–5 Work presentation), part-time and full-time jobs with presets, per-currency pay balances and annual-leave/half-day exceptions, seasons and planned events (✦, a good day, not a deadline), Confidant dimming, Compendium (summon a past routine as a new open request), Hideout, All-Out Attack (end-of-day screen when all three slots are cleared), local spots (gym, library, café, park, home, plus custom spots) that filter the board, New Game+, Persona 3 / 4 themes, seasonal events + midnight eggs, weekly review + trophies, Calling Card PNG export, sound packs, background music, and optional licence-gated Persona 5 art on the P5 theme ([`docs/ASSETS.md`](ASSETS.md)).
 
 Season flavour, from `SEASON_INFO`: spring = new routines, summer = long days, autumn = focus weeks, winter = slow and steady. Northern-hemisphere calendar months in `seasonForDate`.
 
