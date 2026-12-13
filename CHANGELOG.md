@@ -4,6 +4,14 @@ All notable changes to Take Your Day. Dates are from the git history;
 the app was built in a burst across 10–11 December 2026, so most of
 the story is those two days.
 
+## Unreleased
+
+- Optional licensed Persona 5 art via `@hum2a/persona5-assets`: curated
+  pull at `predev` / `prebuild`, Deploy secret `P5_ASSETS_KEY`, Arcana
+  portraits on Confidant cards, Velvet / Mementos backdrops, celebration
+  and onboarding art on the Persona 5 theme. Missing key keeps the
+  original UI. Mapping: `docs/ASSETS.md`.
+
 ## [1.0.0] — 2026-12-11
 
 The decided feature set is complete — and then some. The planned

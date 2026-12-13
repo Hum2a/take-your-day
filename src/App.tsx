@@ -5,11 +5,13 @@
 // weather + deadlines on the calendar, Tomorrow planner, free actions,
 // plus the later tier: part-time jobs (yen), seasons & events, Confidant
 // dimming, Compendium, Hideout, All-Out Attack, local spots, New Game+.
-// All UI is original — no Atlus assets. Sounds and the built-in music
-// groove are original WebAudio synth (src/lib/sound.ts, src/lib/music.ts)
-// — no game audio files. Your own music stays on this device. State lives
-// in localStorage; the Hono API (see server/) is an optional sync target,
-// never a requirement. See README.md and ~/workspace/persona-habit-tracker-plan.md.
+// UI is original by default. With P5_ASSETS_KEY at build time, a curated
+// set of licensed official Persona 5 art is pulled into gitignored
+// public/p5/ (see scripts/p5-assets.mjs) and used on the Persona 5 theme
+// only. Sounds and the built-in music groove are original WebAudio synth
+// (src/lib/sound.ts, src/lib/music.ts) — no game audio files. Your own
+// music stays on this device. State lives in localStorage; the Hono API
+// (see server/) is an optional sync target, never a requirement.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -203,6 +205,8 @@ import {
 } from './lib/types'
 import './index.css'
 import { Onboarding } from './components/Onboarding'
+import { P5ArtBackdrop, P5ArtImage } from './components/P5Art'
+import { resolveArcanaArt, resolveUiArt } from './lib/p5Art'
 import {
   AwakeningShell,
   CallingCard,
@@ -2056,6 +2060,7 @@ export default function App() {
         {displayTab === 'mementos' && (
           <MementosTab
             state={state}
+            themeId={themeId}
             weeklyRecurring={weeklyRecurring}
             floorsThisWeek={floorsThisWeek}
             onComplete={completeTask}
@@ -2087,6 +2092,7 @@ export default function App() {
         {displayTab === 'confidants' && (
           <ConfidantsTab
             state={state}
+            themeId={themeId}
             today={today}
             onAdd={addConfidant}
             onDelete={(c) => deleteConfidant(c.id, c.name)}
@@ -2111,6 +2117,7 @@ export default function App() {
         {displayTab === 'velvet' && (
           <VelvetTab
             state={state}
+            themeId={themeId}
             onFuse={(i) => {
               addTask(i)
               if (i.fusedFrom && i.fusedFrom.length > 0) {
@@ -2140,7 +2147,12 @@ export default function App() {
       </footer>
 
       {showOnboarding && (
-        <Onboarding initialLifeStage={state.lifeStage} onSampleDay={handleSampleDay} onStartEmpty={dismissOnboarding} />
+        <Onboarding
+          initialLifeStage={state.lifeStage}
+          splashSrc={resolveUiArt('onboarding', themeId)}
+          onSampleDay={handleSampleDay}
+          onStartEmpty={dismissOnboarding}
+        />
       )}
 
       {showSettings && (
@@ -2316,6 +2328,7 @@ export default function App() {
           <div className="rankup-card">
             <CelebrationConfetti />
             <RankUpBurst />
+            <P5ArtImage src={resolveUiArt('rankUp', themeId)} className="p5-art-banner" alt="" />
             <div className="starburst" aria-hidden="true">★</div>
             <p className="celebration-heading"><SparklesText>Rank up!</SparklesText></p>
             {rankUps.map((u) => {
@@ -2339,6 +2352,11 @@ export default function App() {
         <div className="overlay" role="dialog" aria-label="Confidant rank up">
           <div className="rankup-card">
             <CelebrationConfetti />
+            <P5ArtImage
+              src={resolveArcanaArt(confidantRankUp.arcana, themeId)}
+              className="p5-art-portrait p5-art-portrait--rankup"
+              alt=""
+            />
             <div className="starburst" aria-hidden="true">♥</div>
             <p className="celebration-heading"><SparklesText>Bond rank up!</SparklesText></p>
             <p>
@@ -2392,6 +2410,7 @@ export default function App() {
         <div className="overlay" role="dialog" aria-label="Target cleared">
           <CallingCard eyebrow="Calling Card" message="Target cleared!">
             <CelebrationConfetti />
+            <P5ArtImage src={resolveUiArt('callingCard', themeId)} className="p5-art-banner" alt="" />
             <p className="celebration-word"><ComicText>STOLEN!</ComicText></p>
             <p>
               <strong>{clearedTarget.title}</strong> — the Palace falls.
@@ -2414,6 +2433,7 @@ export default function App() {
         <div className="overlay" role="dialog" aria-label="Mementos floor cleared">
           <div className="rankup-card">
             <CelebrationConfetti />
+            <P5ArtImage src={resolveUiArt('mementosBg', themeId)} className="p5-art-banner" alt="" />
             <div className="starburst" aria-hidden="true">✦</div>
             <p className="celebration-heading"><SparklesText>Floor cleared!</SparklesText></p>
             <p>
@@ -2431,6 +2451,7 @@ export default function App() {
         <Finisher word="All-Out Attack!" subline="All three slots cleared" label="All-Out Attack">
           <CelebrationConfetti />
           <HalftoneBackdrop />
+          <P5ArtImage src={resolveUiArt('allOut', themeId)} className="p5-art-banner p5-art-banner--aoa" alt="" />
           <p className="aoa-title"><ComicText>ALL-OUT ATTACK!</ComicText></p>
           <p>
             All three slots cleared. The day is yours — every single part of it.
@@ -3819,6 +3840,7 @@ function AddJobForm(props: {
 
 function MementosTab(props: {
   state: AppState
+  themeId: ThemeId
   weeklyRecurring: number
   floorsThisWeek: number
   onComplete: (t: Task) => void
@@ -3849,7 +3871,8 @@ function MementosTab(props: {
   taskFormKey: number
   reminders: ReminderUi
 }) {
-  const { state, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onShareTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey, reminders } = props
+  const { state, themeId, weeklyRecurring, floorsThisWeek, onComplete, onUndo, onAdd, onAddTarget, onToggleStep, onAddLocation, onDeleteTask, onDeleteTarget, onShareTarget, onDeleteLocation, onSlotTask, onAddTemplate, taskFormPreset, taskFormKey, reminders } = props
+  const mementosArt = resolveUiArt('mementosBg', themeId)
   const [spotFilter, setSpotFilter] = useState<string | null>(null)
   const [newSpotName, setNewSpotName] = useState('')
   const [newSpotIcon, setNewSpotIcon] = useState('📍')
@@ -3870,7 +3893,8 @@ function MementosTab(props: {
   const oneOff = open.filter((t) => !t.recurring || t.recurring === 'none')
   const weather = (state.days[todayISO()] ?? { weather: 'sunny' }).weather ?? 'sunny'
   return (
-    <section>
+    <section className="mementos-theme">
+      <P5ArtBackdrop src={mementosArt} opacity={0.18} />
       {bladeNonce > 0 && <FilterBlade key={bladeNonce} />}
       <h2>Mementos — requests</h2>
       <p className="hint">Every task is a request. Finish it, earn the XP, and the request is cleared.</p>
@@ -4536,12 +4560,14 @@ function StatsTab(props: {
 
 function ConfidantsTab(props: {
   state: AppState
+  themeId: ThemeId
   today: string
   onAdd: (i: { name: string; arcana: string; colour: string; note: string; gates?: StatGate[] }) => void
   onDelete: (c: Confidant) => void
   onSeen: (c: Confidant) => void
 }) {
-  const { state, today, onAdd, onDelete, onSeen } = props
+  const { state, themeId, today, onAdd, onDelete, onSeen } = props
+  const emptyArt = resolveUiArt('empty', themeId)
   const [name, setName] = useState('')
   const [arcana, setArcana] = useState('Fool')
   const [colour, setColour] = useState(CONFIDANT_COLOURS[0])
@@ -4569,7 +4595,12 @@ function ConfidantsTab(props: {
         Real people in your life. Complete a task tagged with them to earn bond points — 3 points ranks them up, up
         to Rank 10. A task that trains their Arcana&apos;s stat earns a +1 affinity bonus.
       </p>
-      {state.confidants.length === 0 && <p className="hint">No Confidants yet. Add your first below.</p>}
+      {state.confidants.length === 0 && (
+        <div className="p5-empty">
+          <P5ArtImage src={emptyArt} className="p5-art-empty" alt="" />
+          <p className="hint">No Confidants yet. Add your first below.</p>
+        </div>
+      )}
       <div className="confidant-grid">
         {state.confidants.map((c) => {
           const affinityStat = arcanaStat(c.arcana)
@@ -4578,13 +4609,15 @@ function ConfidantsTab(props: {
           const memories = c.memories ?? []
           const stale = isConfidantStale(c, today)
           const daysSince = daysSinceLastSeen(c, today)
+          const portrait = resolveArcanaArt(c.arcana, themeId)
           return (
             <div
               key={c.id}
-              className={`confidant-card ${stale ? 'stale' : ''}`}
+              className={`confidant-card ${stale ? 'stale' : ''} ${portrait ? 'has-p5-art' : ''}`}
               style={{ borderTopColor: c.colour }}
               data-arcana={c.arcana}
             >
+              <P5ArtImage src={portrait} className="p5-art-portrait" alt="" />
               <div className="confidant-head">
                 <strong>{c.name}</strong>
                 <span className="arcana-tag" style={{ background: c.colour }}>{c.arcana}</span>
@@ -5071,6 +5104,7 @@ function CalendarTab(props: {
 
 function VelvetTab(props: {
   state: AppState
+  themeId: ThemeId
   onFuse: (i: {
     title: string
     stats: StatKey[]
@@ -5087,7 +5121,9 @@ function VelvetTab(props: {
   }) => void
   onSummon: (entry: CompendiumEntry) => void
 }) {
-  const { state, onFuse, onSummon } = props
+  const { state, themeId, onFuse, onSummon } = props
+  const velvetBg = resolveUiArt('velvetBg', themeId)
+  const attendant = resolveUiArt('velvetAttendant', themeId)
   const [firstId, setFirstId] = useState('')
   const [secondId, setSecondId] = useState('')
   const [fusedName, setFusedName] = useState('')
@@ -5122,8 +5158,10 @@ function VelvetTab(props: {
   return (
     <section className="velvet-theme halftone-host">
       <HalftoneBackdrop />
+      <P5ArtBackdrop src={velvetBg} opacity={0.28} />
       <h2>The Velvet Room</h2>
-      <div className="velvet-card">
+      <div className={`velvet-card ${attendant ? 'has-p5-art' : ''}`}>
+        <P5ArtImage src={attendant} className="p5-art-portrait p5-art-portrait--velvet" alt="" />
         <p className="velvet-quote">“<ShuffleText text={tip} />”</p>
         <p className="task-meta">— the attendant, probably. (These words are ours, not Atlus&apos;s.)</p>
       </div>

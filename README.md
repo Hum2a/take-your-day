@@ -1,87 +1,127 @@
 # Take Your Day
 
-> **Live:** one Worker, `take-your-day-api`, serves the app and the API at https://take-your-day.humza.website (same-origin `/api`). workers.dev fallback: https://take-your-day-api.humzab.workers.dev. The Pages project is deleted.
+A Persona-*inspired* habit tracker for real life: three time slots a day,
+five social stats, Confidants with Arcana and ranks, and Mementos requests —
+portrait-first, offline-capable, and syncable to your account.
 
+> **Live:** https://take-your-day.humza.website (same-origin `/api`) ·
+> workers.dev: https://take-your-day-api.humzab.workers.dev
 
-A Persona-*inspired* habit tracker — your real life, run like a Persona day.
-Three time slots a day, five social stats, Confidants with Arcana and ranks,
-and Mementos requests. All UI is original, in three selectable themes
-(Persona 5 red/black, Persona 3 deep-blue moonlight, Persona 4 bright-yellow
-Midnight Channel). The one exception: the app icon, favicon and link-preview image
-use the real Phantom Thieves logo, at the owner's explicit request for this
-personal project — see `src/lib/themes.ts`.
+**Version:** **v1.0.0** (`package.json` + `APP_VERSION` in `src/lib/themes.ts`).
+History: [`CHANGELOG.md`](CHANGELOG.md). Product summary: [`docs/PRODUCT.md`](docs/PRODUCT.md).
 
-## Version
+## Screenshots
 
-The app is **v1.0.0** — the decided feature set is complete (the planned
-0.1.0 step was skipped at the owner's call). Semver from here: patch for
-fixes, minor for features. The version lives in `version` in `package.json`
-and in `APP_VERSION` in `src/lib/themes.ts` — keep the two in sync — and is
-shown in the footer as "Take Your Day v1.0.0 · Persona 5 theme" (or the
-active theme's label) and in **Settings → What's new / About**. First open
-after an update shows a one-time what's-new celebration, once per device
-(`src/lib/release.ts`). Full history: [`CHANGELOG.md`](CHANGELOG.md).
-`GET /api/health` reports the same `package.json` version.
+Fallback UI (no `P5_ASSETS_KEY` — original chrome; this is how CI and forks look):
+
+<!-- Screenshots are captured in the PR artifacts when available. -->
+
+| | |
+| --- | --- |
+| Today / day loop | Confidants (Arcana watermark, no portraits) |
+| Velvet Room | Mementos depths + Calling Cards |
+| Rank-up celebration | Onboarding tour |
+
+With the licence key at build time, the Persona 5 theme gains official
+portraits and screen art — see [`docs/ASSETS.md`](docs/ASSETS.md).
+
+## Features
+
+- **Day loop** — Morning / Afternoon / Evening (or life-stage framing), free
+  actions, Fill my day, weather, Tomorrow planner, All-Out Attack.
+- **Stats & XP** — Knowledge, Guts, Charm, Kindness, Proficiency; ranks,
+  unlocks, weekly review, trophies.
+- **Confidants** — Arcana, affinity, abilities, stat gates, memories, dimming.
+- **Mementos** — requests, recurring depths/floors, Calling Card targets +
+  shareable PNG, local spots.
+- **Velvet Room** — habit fusion + Compendium.
+- **Jobs / Work** — part-time & full-time, presets, per-currency balances.
+- **Three themes** — Persona 5 (default), Persona 3, Persona 4.
+- **Music + sound** — original WebAudio groove and packs (or your own file,
+  on-device only).
+- **Accounts** — Better Auth magic link (+ optional Google), Neon sync,
+  honest local-only mode.
+- **Email reminders** — opt-in per item; off by default.
+
+## Tech stack
+
+| Layer | Choice |
+| --- | --- |
+| App | React 19 + Vite 8, plain CSS (`src/index.css`), Motion |
+| API | Hono on Cloudflare Workers (`take-your-day-api`) |
+| Data | Neon Postgres via Drizzle; whole `AppState` JSON in `user_state` |
+| Auth | Better Auth (magic link / Resend, optional Google) |
+| PWA | `public/sw.js` + `manifest.webmanifest` (portrait, standalone) |
+| Optional art | `@hum2a/persona5-assets` pull at build/dev → gitignored `public/p5/` |
+
+## Fan project / IP disclaimer
+
+Take Your Day is an **unofficial fan project**, not affiliated with or
+endorsed by ATLUS, SEGA, or P-Studio. Persona is a trademark of those
+rights holders. The app's chrome, sounds, and music are original. The
+app icon / favicon / OG image use the Phantom Thieves logo at the owner's
+request. Optional **licensed** official Persona 5 stills may be pulled at
+build time for Humza's personal use only — they are never committed to
+this public repo. See [`docs/ASSETS.md`](docs/ASSETS.md) and the package
+[LICENSE](https://www.npmjs.com/package/@hum2a/persona5-assets).
 
 ## Themes
 
-Three themes ship, picked in **Settings → Theme** and kept on the device
-(localStorage `take-your-day:theme`, outside the synced state; Persona 5 is
-the default, so existing users see no change):
+Picked in **Settings → Theme** (localStorage `take-your-day:theme`):
 
-- **Persona 5 theme** — red/black, slanted panels, halftone, starbursts,
-  comic-panel wipe.
-- **Persona 3 theme** — deep midnight navy, ice-cyan accents, moon motifs
-  (crescent header mark, moon-phase dots), clean straight lines, a calm
-  blue slide/fade tab transition, moonrise-glow celebrations, blue/white/
-  silver star confetti, and a slower piano-led built-in music groove.
-- **Persona 4 theme** — bright sunny yellow with black and white, retro TV
-  frames (TV header mark, forecast glyphs), scanline static, a forecast
-  crawl ticker, chunky rounded broadcast panels, a channel-change static
-  tab transition, sunny broadcast-burst celebrations, yellow/white/black
-  star confetti, and a brighter pop-funk built-in music groove. Text on
-  yellow is always black; yellow type only sits on black. The app
-  icon/favicon stay the Phantom Thieves logo in every theme.
+- **Persona 5** — red/black, slanted panels, halftone, starbursts (default;
+  optional licensed art when `P5_ASSETS_KEY` is set).
+- **Persona 3** — midnight navy, ice-cyan, moon motifs, calmer motion.
+- **Persona 4** — sunny yellow / black / white, TV frames, forecast crawl.
 
-The registry lives in `src/lib/themes.ts`; the App applies the choice as
-`data-theme` on `<html>` and the token sets scope in `src/index.css`.
+Registry: `src/lib/themes.ts`. Tokens: `src/index.css` (`data-theme`).
 
 ## Seasonal events + midnight eggs
 
-Calendar flavour layered over the active theme (`src/lib/seasonal.ts`,
-decor/overlays in `src/components/Seasonal.tsx`), derived from the local
-date and never stored in the synced state. **Christmas** (18–26 Dec):
-snow in Persona 3's moonlight, a fairy-light string + dotted trim in
-Persona 4, a wreath star with red-and-gold accents in Persona 5, a
-festive ticker line, a countdown / "Merry Christmas" greeting on Today,
-and festive confetti colours. **New Year** (31 Dec–1 Jan): gold twinkle
-stars, a greeting, a ticker line, and fireworks-style confetti bursts.
-Valentine's/Halloween are defined in the registry but not shipped yet.
-Outside a window the app looks exactly as usual; **Settings → Seasonal
-touches** turns it all off (localStorage `take-your-day:seasonal`,
-default on).
+Calendar flavour over the active theme (`src/lib/seasonal.ts`). Christmas
+(18–26 Dec) and New Year (31 Dec–1 Jan) ship; Valentine's/Halloween are
+defined but not shipped. Toggle in **Settings → Seasonal touches**.
+Midnight eggs fire in the first minute after local midnight (preview with
+`?egg=midnight|darkhour|phantom`). Outside a window the app looks unchanged.
 
-Open the app in the first minute after local midnight and each theme
-answers: Persona 4 flickers on **the Midnight Channel** (TV static +
-silhouette, tap to dismiss, gone in seconds), Persona 3 slips into
-**the Dark Hour** (sickly-green tint + moon glow for about a minute,
-tap to dismiss), Persona 5 just notes "The city sleeps. The Phantom
-Thieves don't." (toast + ticker). Once per night, never blocking, and
-static under `prefers-reduced-motion`. Preview any time with
-`?egg=midnight`, `?egg=darkhour` or `?egg=phantom` on the app URL
-(`?season=christmas` / `?season=new-year` previews the seasonal
-touches out of season).
+## Setup
 
-Full design: `../persona-habit-tracker-plan.md` (in the parent workspace).
+```bash
+npm ci
+npm run dev        # Vite — open the printed URL (runs assets pull first)
+npm run dev:api    # Hono API via wrangler (stub unless .dev.vars has Neon)
+npm run test
+npm run typecheck
+npm run build      # assets → tsc → vite build → dist/
+```
+
+Node 22+ (`node -v`). Copy `.env.example` → `.env`.
+
+### Optional licensed art (`P5_ASSETS_KEY`)
+
+```bash
+# Never commit the key. Never print it.
+export P5_ASSETS_KEY="$(cat /path/to/LICENCE_KEY.txt)"   # starts with p5a_
+npm run assets     # or just npm run dev / npm run build
+```
+
+- Missing key → exit 0, null index, original UI.
+- Rejected key → non-zero exit (build fails).
+- Files land in gitignored `public/p5/`; mapping in [`docs/ASSETS.md`](docs/ASSETS.md).
+- Deploy workflow already passes repository secret `P5_ASSETS_KEY` into the build.
+
+## Deploy
+
+Dispatch-only: Actions → **Deploy** → **Run workflow**. A push to `main`
+does **not** deploy. See **Deploy** below for secrets and smoke checks.
+Local: `npm run deploy` after `.env.deploy` + Wrangler auth (does not
+attach the custom domain).
 
 ## Rules for agents
 
-Agents working in this repo follow the Cursor rules in [`.cursor/rules/`](.cursor/rules/). [`docs/PRODUCT.md`](docs/PRODUCT.md) summarises the product as this repo describes it. The full plan is still the file named above; it is not checked in.
-
-Lane split: **Turtwig owns app functionality** (`src/`, app assets in
-`public/`, docs); **Mudkip owns infrastructure** (`server/`, `.github/`
-workflows, Wrangler/Cloudflare setup, migrations, secrets). Don't cross
-into the other lane unless Humza asks.
+Cursor rules in [`.cursor/rules/`](.cursor/rules/). Do not invent credentials
+or live URLs. Do not commit secrets or pulled art. Do not deploy unless
+asked.
 
 ## What the MVP does
 
@@ -175,7 +215,7 @@ Database changes are SQL files applied by `npm run db:migrate`. See **Migrations
 
 - Layout is a phone column: **max-width 430px, centred** on desktop, full-bleed on a phone. Big (44px+) touch targets, safe-area insets for notches.
 - `public/manifest.webmanifest` — name "Take Your Day", `display: standalone`, `orientation: portrait`, black theme colour, Phantom Thieves logo icons (`public/icons/icon-192.png`, `icon-512.png`, maskable variants, `apple-touch-icon.png`) plus `favicon.ico` / `favicon.svg` and `og-image.png` for link previews.
-- `public/sw.js` — service worker for the offline app shell (network-first for pages, cache-first for hashed `/assets/*`, never caches an HTML reply for a script; cache name `take-your-day-v2`). It is registered only in production builds. Requests whose path starts with `/api/` are not intercepted and are not written into the cache, including cross-origin calls to the Worker.
+- `public/sw.js` — service worker for the offline app shell (network-first for pages, cache-first for hashed `/assets/*`, never caches an HTML reply for a script; cache name `take-your-day-v3`). It is registered only in production builds. Requests whose path starts with `/api/` or `/p5/` are not written into the cache (`/p5/` is network-only so licensed art stays out of the PWA cache).
 - **Install on Android:** open the deployed site in Chrome → ⋮ menu → "Add to Home screen" / "Install app". It opens full-screen, portrait, like a native app.
 - **Not verified on a real phone here** — the portrait CSS and manifest were checked by inspection and by serving the production build, not by installing on a device. Install it and check the layout before trusting it.
 
@@ -250,6 +290,7 @@ Secrets never go in git and never go in `wrangler.worker.toml`. `account_id` is 
 | `RESEND_API_KEY` | GitHub Actions secret and Worker secret. Required. Domain `humza.website` is verified in Resend. |
 | `OWNER_EMAIL` | GitHub Actions secret and Worker secret. The email that should receive the legacy row. Required. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Worker secrets. Set both or neither. Redirect URI `https://take-your-day.humza.website/api/auth/callback/google`. |
+| `P5_ASSETS_KEY` | Optional GitHub Actions secret (build only). Licence key for `@hum2a/persona5-assets`. Never a Worker secret. Missing → original UI. |
 | `AUTH_EMAIL_FROM`, `BETTER_AUTH_URL` | Public Worker vars in `wrangler.worker.toml`. From-address `Take Your Day <reminders@humza.website>`. URL `https://take-your-day.humza.website`. |
 
 The Deploy workflow no longer deploys Pages. The token still needs to be able to deploy the Worker and, when `attach_domain` is true, to look up the zone `humza.website` and `PUT /accounts/{account_id}/workers/domains`. A token that cannot attach the hostname does not fail the deploy: the step prints the API error and continues. Workers Scripts Edit and Account read cover the Worker deploy. Zone read plus Workers custom-domain edit cover the attach. The previous Pages Edit permission is unused by this workflow.
@@ -258,9 +299,9 @@ The Deploy workflow no longer deploys Pages. The token still needs to be able to
 
 The workflow is `.github/workflows/deploy.yml`. It is **workflow_dispatch only**. A push to `main` does not deploy. It does not delete the Pages project.
 
-1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` are set. Do not recreate them with a guessed value. `RESEND_API_KEY` is already set. Google secrets are optional.
+1. Repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, and `OWNER_EMAIL` are set. Do not recreate them with a guessed value. `RESEND_API_KEY` is already set. Google secrets are optional. Optional `P5_ASSETS_KEY` pulls licensed art during the frontend build (never echoed).
 2. Actions → **Deploy** → **Run workflow** on the branch to ship. Input `attach_domain` defaults to true.
-3. The job checks the required repository secrets, sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set; if neither Google secret is set it deletes any previous Google bindings), then `wrangler deploy -c wrangler.worker.toml` (static assets, the API, and the reminder cron). Values are not echoed. A missing required secret stops the job before that deploy. `RESEND_API_KEY` sends magic links and per-item reminders.
+3. The job builds the frontend (with optional `P5_ASSETS_KEY`), checks the required repository secrets, sets Worker secrets from stdin (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `OWNER_EMAIL`, and both Google secrets only when both are set; if neither Google secret is set it deletes any previous Google bindings), then `wrangler deploy -c wrangler.worker.toml` (static assets, the API, and the reminder cron). Values are not echoed. A missing required secret stops the job before that deploy. `RESEND_API_KEY` sends magic links and per-item reminders.
 4. If `attach_domain` is true, it looks up the zone `humza.website` and `PUT`s `take-your-day.humza.website` onto Worker `take-your-day-api`. If that fails because the hostname is still on Pages, the log prints the API error as a warning and the job continues. workers.dev still serves the app. There is no `routes` custom domain in the toml, because a failed attach there would fail `wrangler deploy`.
 5. Smoke checks hit the workers.dev URL: `/api/health` must report `ok: true` and `database: "neon"`, `/` and `/mementos` return the app HTML, `/manifest.webmanifest` and `/sw.js` return 200, and unauthenticated `GET` and `PUT /api/state` return 401. The script does not write state. When the domain attach succeeded, the same checks run against https://take-your-day.humza.website if it resolves; a DNS or certificate failure there is a warning, not a failed job.
 
@@ -281,6 +322,7 @@ A non-empty `VITE_API_URL` in the shell wins over `.env.deploy` and is baked int
 
 - `VITE_API_URL` — absolute API origin for local Vite, or empty so `npm run dev` stays local-only. A production build with it empty calls same-origin `/api`.
 - `DATABASE_URL` — Neon connection string for `npm run db:migrate` and `npm run db:push`.
+- `P5_ASSETS_KEY` — optional licence key for the Persona 5 art pull (commented placeholder in `.env.example`).
 
 `.env.deploy.example` → `.env.deploy` (gitignored):
 
@@ -292,16 +334,19 @@ A non-empty `VITE_API_URL` in the shell wins over `.env.deploy` and is baked int
 ```
 take-your-day/
   docs/PRODUCT.md             # product summary derived from this repo
+  docs/ASSETS.md              # licensed P5 art slot → UI mapping
   .cursor/rules/              # Cursor rules for agents
   index.html                  # viewport, manifest, theme-color, PWA meta
   public/
     manifest.webmanifest      # PWA manifest (portrait, standalone)
-    sw.js                     # offline app-shell service worker (does not cache /api/)
+    sw.js                     # offline app-shell service worker (does not cache /api/ or /p5/)
     icons/                    # original starburst icons (svg, 192, 512)
+    p5/                       # gitignored — pulled WebP art when P5_ASSETS_KEY is set
   src/
     App.tsx                   # all screens (Today, Mementos, Stats, Confidants, Calendar, Velvet) + overlays
     index.css                 # portrait themes (430px column, Persona 5 + 3 + 4)
     main.tsx                  # React root + SW registration (prod only)
+    components/P5Art.tsx      # optional official-art image / backdrop with fallback
     lib/
       types.ts                # data model (Task, Confidant, DayLog, Target, Deadline, Downtime, AppState)
       logic.ts                # XP/rank + Confidant-points + weather/gates/abilities/recurring maths (pure)
@@ -314,6 +359,8 @@ take-your-day/
       review.ts               # weekly review aggregation + trophies
       calling-card.ts         # Calling Card PNG export (on-device canvas)
       reminders.ts            # reminder picker helpers + status labels
+      p5Art.ts                # resolve Arcana / UI art slots (Persona 5 theme only)
+      p5AssetIndex.generated.ts  # regenerated by scripts/p5-assets.mjs
   server/
     src/app.ts                # Hono API (Neon when DATABASE_URL is bound, else stub)
     src/index.ts              # Worker entry. fetch and scheduled only.
@@ -329,7 +376,7 @@ take-your-day/
     src/auth.ts               # Better Auth (magic link, optional Google)
     src/email.ts              # Resend HTTP helper
     src/claim.ts              # OWNER_EMAIL legacy row claim
-  scripts/                    # deploy-api, deploy-web, smoke-worker, attach-worker-domain, db-migrate
+  scripts/                    # deploy-*, smoke-worker, db-migrate, p5-assets / p5-selection
   .github/workflows/deploy.yml
   .github/workflows/migrate.yml
   wrangler.worker.toml        # Worker + static assets. No account_id, no DATABASE_URL.

@@ -15,13 +15,15 @@ function rule(path: string): string {
 
 describe('PWA shell', () => {
   it('never caches an HTML answer for a script, and drops the v1 cache', () => {
-    expect(sw).toMatch(/const CACHE = 'take-your-day-v2'/)
+    expect(sw).toMatch(/const CACHE = 'take-your-day-v3'/)
     expect(sw).toMatch(/text\\\/html/)
     expect(sw).toMatch(/skipWaiting\(\)/)
     expect(sw).toMatch(/clients\.claim\(\)/)
     expect(sw).toMatch(/keys\.filter\(\(k\) => k !== CACHE\)/)
     // The HTML shell is never served cache-first.
     expect(sw).toMatch(/request\.mode === 'navigate'/)
+    // Official art under /p5/ is network-only (not precached or runtime-cached).
+    expect(sw).toMatch(/pathname\.startsWith\('\/p5\/'\)/)
   })
 
   it('revalidates the shell, service worker and manifest, and pins hashed assets', () => {

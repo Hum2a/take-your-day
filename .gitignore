@@ -5,3 +5,6 @@ dist/
 .env
 .env.deploy
 *.local
+
+# Licensed Persona 5 art pulled at build/dev time (never commit).
+public/p5/
