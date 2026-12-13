@@ -13,9 +13,15 @@
 //
 // Bump CACHE when the caching rules change. activate deletes every other
 // cache, which clears anything an earlier worker stored.
-const CACHE = 'take-your-day-v2'
+const CACHE = 'take-your-day-v3'
 const LEGACY_CACHE = 'take-your-day-v1'
 const PRECACHE = ['/manifest.webmanifest', '/favicon.svg', '/icons/logo.svg', '/icons/icon-192.png', '/icons/icon-512.png']
+
+function isHeavyAsset(pathname) {
+  // Official P5 art under /p5/ is large — network only, never precache or
+  // runtime-cache (keeps the PWA cache small across deploys).
+  return pathname.startsWith('/p5/')
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -67,6 +73,10 @@ self.addEventListener('fetch', (event) => {
   // Never intercept API calls: let them fail fast so the app can fall back to local mode.
   if (url.pathname.startsWith('/api/')) return
   if (url.origin !== self.location.origin) return
+  if (isHeavyAsset(url.pathname)) {
+    event.respondWith(fetch(request))
+    return
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(

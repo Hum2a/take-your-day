@@ -48,6 +48,10 @@ jobs:
           # every host this Worker serves. An absolute VITE_API_URL still
           # works for a local build; CORS allows those app origins.
           VITE_API_URL: ""
+          # Optional. When set, prebuild pulls curated official Persona 5
+          # art into public/p5/ (gitignored). Never echo this value.
+          # Missing key → build still succeeds with the original UI.
+          P5_ASSETS_KEY: ${{ secrets.P5_ASSETS_KEY }}
         run: npm run build
 
       - name: Check required secrets

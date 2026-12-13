@@ -7,6 +7,7 @@
 import { useState } from 'react'
 import { LIFE_STAGES, type LifeStage } from '../lib/types'
 import { ChipPicker } from './Pickers'
+import { P5ArtImage } from './P5Art'
 
 const STEPS = [
   {
@@ -25,10 +26,12 @@ const STEPS = [
 
 export function Onboarding(props: {
   initialLifeStage?: LifeStage
+  /** Optional licensed splash art (Persona 5 theme only when pulled). */
+  splashSrc?: string | null
   onSampleDay: (lifeStage: LifeStage) => void
   onStartEmpty: (lifeStage: LifeStage) => void
 }) {
-  const { initialLifeStage, onSampleDay, onStartEmpty } = props
+  const { initialLifeStage, splashSrc, onSampleDay, onStartEmpty } = props
   const [step, setStep] = useState(0)
   const [lifeStage, setLifeStage] = useState<LifeStage>(initialLifeStage ?? 'nine-to-five')
   const choosingStage = step === STEPS.length
@@ -38,6 +41,7 @@ export function Onboarding(props: {
   return (
     <div className="overlay" role="dialog" aria-label="Welcome to Take Your Day">
       <div className="rankup-card onboarding-card">
+        <P5ArtImage src={splashSrc} className="p5-art-banner p5-art-banner--onboarding" alt="" />
         <div className="starburst" aria-hidden="true">★</div>
         <p className="onboarding-kicker">Take Your Day — a quick tour</p>
         {choosingStage ? (

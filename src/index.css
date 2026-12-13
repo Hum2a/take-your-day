@@ -1057,7 +1057,12 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
 }
 
 /* Onboarding tour. */
-.onboarding-card { text-align: left; }
+.onboarding-card {
+  text-align: left;
+  /* Splash art can push the tour past a short phone viewport. */
+  max-height: calc(100dvh - 3rem);
+  overflow-y: auto;
+}
 .onboarding-kicker { font-size: 0.85rem; font-weight: 900; letter-spacing: 0.08em; color: var(--red); text-transform: uppercase; margin: 0; }
 .onboarding-title { font-size: 1.4rem; font-weight: 900; letter-spacing: 0.02em; margin: 0.25rem 0 0.5rem; }
 .onboarding-dots { display: flex; gap: 0.4rem; justify-content: center; margin: 0.75rem 0; }
@@ -3223,4 +3228,101 @@ label input, label select, label textarea { margin-top: 0.25rem; font-weight: no
   clip-path: none;
   border: 2px solid #141414;
   border-radius: 50%;
+}
+
+/* ---- Licensed Persona 5 art (optional; null index = no-op) ----
+   Only present when P5_ASSETS_KEY pulled files into public/p5/opt/.
+   Persona 3 / 4 themes never resolve these URLs (see p5Art.ts). */
+.mementos-theme,
+.velvet-theme {
+  position: relative;
+  isolation: isolate;
+}
+.p5-art-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  opacity: var(--p5-backdrop-opacity, 0.22);
+  pointer-events: none;
+  z-index: 0;
+  mix-blend-mode: luminosity;
+}
+.mementos-theme > :not(.p5-art-backdrop):not(.filter-blade),
+.velvet-theme > :not(.p5-art-backdrop):not(.halftone-backdrop) {
+  position: relative;
+  z-index: 1;
+}
+.confidant-card.has-p5-art {
+  padding-top: 0.55rem;
+}
+.p5-art-portrait {
+  display: block;
+  width: 100%;
+  max-height: 7.5rem;
+  object-fit: cover;
+  object-position: center top;
+  margin: 0 0 0.55rem;
+  border: 2px solid var(--ink);
+  box-shadow: 2px 2px 0 rgba(13, 13, 15, 0.85);
+  background: #111;
+  position: relative;
+  z-index: 1;
+}
+.p5-art-portrait--rankup {
+  max-height: 10rem;
+  margin: 0 auto 0.75rem;
+  max-width: 11rem;
+}
+.p5-art-portrait--velvet {
+  max-width: 5.5rem;
+  max-height: 5.5rem;
+  float: right;
+  margin: 0 0 0.5rem 0.75rem;
+  box-shadow: 3px 3px 0 var(--gold);
+}
+.velvet-card.has-p5-art::after {
+  content: "";
+  display: table;
+  clear: both;
+}
+.p5-art-banner {
+  display: block;
+  width: 100%;
+  max-height: 7rem;
+  object-fit: cover;
+  object-position: center top;
+  margin: 0 0 0.75rem;
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 rgba(13, 13, 15, 0.85);
+  background: #111;
+}
+.p5-art-banner--onboarding {
+  max-height: 8.5rem;
+  transform: skewX(-2deg);
+}
+.p5-art-banner--aoa {
+  max-height: 9rem;
+  margin-bottom: 0.5rem;
+}
+.p5-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+}
+.p5-art-empty {
+  width: 4.5rem;
+  height: 4.5rem;
+  object-fit: contain;
+  opacity: 0.85;
+}
+@media (prefers-reduced-motion: reduce) {
+  .p5-art-backdrop {
+    mix-blend-mode: normal;
+    opacity: calc(var(--p5-backdrop-opacity, 0.22) * 0.7);
+  }
 }
