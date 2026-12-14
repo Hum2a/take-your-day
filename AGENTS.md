@@ -332,6 +332,7 @@ npm ci
 npm run typecheck   # app project plus server/tsconfig.json
 npm run build
 npm run test        # XP maths, API stub, API neon (db layer mocked), reminders, PWA shell
+npm run test:e2e    # Playwright smoke (e2e/): build + wrangler dev, in-memory API stub, no secrets
 ```
 
 Node 22+ is enough. Do not force-push or rebase published branches.
