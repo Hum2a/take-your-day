@@ -262,6 +262,7 @@ npm run typecheck
 npm run test
 npm run lint
 npm run build
+npm run test:e2e   # Playwright smoke suite (first run: npx playwright install chromium)
 ```
 
 | Suite | Where | Covers |
@@ -269,9 +270,19 @@ npm run build
 | Pure rules | `src/lib/*.test.ts` | XP, ranks, weather, gates, later-tier maths, music, reminders helpers, P5 art resolve, … |
 | HTTP | `server/src/index.test.ts` | Health, state auth, reminders — Neon mocked via `getDb` |
 | PWA | `server/src/pwa.test.ts` | Manifest + service worker (`/api/*`, `/p5/` bypass) |
+| Browser e2e | `e2e/smoke.spec.ts` | First load + onboarding, every tab, add/complete a task and see XP change, settings, reload persistence, manifest/service worker, API stub health |
 
-No browser e2e. CI here is the Deploy workflow (dispatch-only) — not a test runner.
-A green deploy is not a substitute for `npm run test`.
+The e2e suite runs the production build under `wrangler dev` (the same
+Worker shape as production: SPA + Hono API on one origin). With no
+`DATABASE_URL` binding the API uses its in-memory stub, and the build needs
+no `P5_ASSETS_KEY` (the licensed-art pull is skipped, original UI), so the
+suite needs no secrets and no Neon. Note it will use a local `.dev.vars`
+`DATABASE_URL` if you have one — the health test expects the stub, so run
+it without one.
+
+There is no PR CI workflow yet: CI here is the Deploy workflow
+(dispatch-only), which is not a test runner. A green deploy is not a
+substitute for `npm run test` and `npm run test:e2e`.
 
 ## Deploy
 

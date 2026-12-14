@@ -13,6 +13,7 @@ npm run typecheck   # tsc -b && tsc -p server/tsconfig.json
 npm run build       # tsc -b && vite build
 npm run test        # vitest run
 npm run lint        # oxlint
+npm run test:e2e    # playwright test (e2e/smoke.spec.ts)
 ```
 
 Vite 8.4 (`node_modules/vite` engines) wants Node `^20.19.0` or `>=22.12.0`. The README still says Node 22+; the Deploy workflow pins `node-version: 22`. Use 22.12 or newer when you can. `npm run typecheck`, `npm run build`, and `npm run test` pass before a PR. `build` already typechecks the app project; `typecheck` also typechecks `server/tsconfig.json`, so run `typecheck` too when you touch `server/`.
@@ -28,9 +29,8 @@ Vite 8.4 (`node_modules/vite` engines) wants Node `^20.19.0` or `>=22.12.0`. The
 expect(statRank(10)).toBe(2)
 
 // Don't: skip tests because the UI was checked by eye.
-// Don't: add a Playwright suite; this repo has none.
 ```
 
-There is no browser e2e. A UI change still needs a logic test when it changes maths, and a PWA test when it changes the manifest or the service-worker API bypass.
+Browser e2e smoke lives in `e2e/smoke.spec.ts` (Playwright, MUD-250): it builds the app and serves it with `wrangler dev`, so the API is the in-memory stub and no secrets are needed. Keep it a smoke suite — onboarding, tabs, add/complete/XP, settings, reload persistence, manifest/service worker. A UI change still needs a logic test when it changes maths, and a PWA test when it changes the manifest or the service-worker API bypass.
 
-`npm run dev` is Vite. `npm run dev:api` is `wrangler dev -c wrangler.worker.toml`. `npm run test:watch` is the watch mode. CI in this repo is the Deploy workflow, which is dispatch-only and is not a test runner. Do not treat a green deploy as a substitute for `npm run test`.
+`npm run dev` is Vite. `npm run dev:api` is `wrangler dev -c wrangler.worker.toml`. `npm run test:watch` is the watch mode. CI in this repo is the Deploy workflow, which is dispatch-only and is not a test runner; there is no PR CI workflow yet. Do not treat a green deploy as a substitute for `npm run test` and `npm run test:e2e`.
