@@ -447,10 +447,12 @@ export function useAppController() {
   const pushEnabledRef = useRef(false)
   const lastPushOkRef = useRef<boolean | null>(null)
   const bootEpoch = useRef(0)
-  pushEnabledRef.current = pushEnabled
-  lastPushOkRef.current = lastPushOk
+  // Mirror the latest values into refs after commit (not during render),
+  // for the async sync handlers below that read them outside React.
   useEffect(() => {
     stateRef.current = state
+    pushEnabledRef.current = pushEnabled
+    lastPushOkRef.current = lastPushOk
   })
 
   function pushToast(
@@ -699,7 +701,11 @@ export function useAppController() {
   // Coming back to the tab retries a failed push; it does not overwrite state.
   useEffect(() => {
     let cancelled = false
-    void reconcileAccount()
+    // Deferred a microtask so the boot reconcile (which sets state as its
+    // async checks resolve) does not start synchronously inside the effect.
+    queueMicrotask(() => {
+      if (!cancelled) void reconcileAccount()
+    })
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return
       void (async () => {
