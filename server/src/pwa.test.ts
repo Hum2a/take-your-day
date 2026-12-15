@@ -6,12 +6,29 @@ const manifest = readFileSync(new URL('../../public/manifest.webmanifest', impor
 
 const headers = readFileSync(new URL('../../public/_headers', import.meta.url), 'utf8')
 
-function rule(path: string): string {
+function ruleBlock(path: string): string[] {
   const lines = headers.split('\n')
   const at = lines.findIndex((line) => line.trim() === path)
   expect(at, `no _headers rule for ${path}`).toBeGreaterThanOrEqual(0)
-  return lines[at + 1]?.trim() ?? ''
+  const block: string[] = []
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.trim() === '' || (!line.startsWith(' ') && !line.startsWith('\t'))) break
+    block.push(line.trim())
+  }
+  return block
 }
+
+function rule(path: string): string {
+  return ruleBlock(path)[0] ?? ''
+}
+
+const SECURITY = [
+  'X-Content-Type-Options: nosniff',
+  'Referrer-Policy: strict-origin-when-cross-origin',
+  'Permissions-Policy: camera=(), microphone=(), geolocation=()',
+  "Content-Security-Policy: frame-ancestors 'none'",
+] as const
 
 describe('PWA shell', () => {
   it('never caches an HTML answer for a script, and drops the v1 cache', () => {
@@ -32,6 +49,14 @@ describe('PWA shell', () => {
     expect(rule('/sw.js')).toBe('Cache-Control: no-cache')
     expect(rule('/manifest.webmanifest')).toBe('Cache-Control: no-cache')
     expect(rule('/assets/*')).toBe('Cache-Control: public, max-age=31536000, immutable')
+    const block = ruleBlock('/*')
+    for (const header of SECURITY) expect(block).toContain(header)
+    const csp = block.find((line) => line.startsWith('Content-Security-Policy-Report-Only:'))
+    expect(csp).toContain("default-src 'self'")
+    expect(csp).toContain("connect-src 'self'")
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'")
+    expect(csp).toContain('blob:')
+    expect(csp).not.toContain('unsafe-eval')
   })
 
   it('does not cache /api responses', () => {

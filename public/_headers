@@ -12,3 +12,15 @@
 # Hashed build output never changes under the same name.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+# Baseline for every asset. Wrangler merges this with a more specific
+# Cache-Control rule (it does not replace the other headers).
+# Strict-Transport-Security is not set here: Workers Static Assets ignore
+# HSTS in _headers. Set it on the Cloudflare zone for humza.website.
+# /api/* is run_worker_first and is not an asset, so these rules do not
+# cover API or Better Auth JSON responses.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: frame-ancestors 'none'
+  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'
